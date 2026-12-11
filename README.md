@@ -41,6 +41,23 @@ Without the script on your `PATH`: `python -m commit_garden`.
 Drag the plant to move it; the position is remembered per screen. Closing it from the
 menu quits the app; the tray icon (if your desktop has one) hides and shows it.
 
+**Quit it by mistake?** Run `commit-garden` again. Your plant, commit count and position
+are kept. To have it come back on its own after every login, run
+`commit-garden --install-autostart` once (details in [Start at login](#start-at-login)).
+
+### Run from a source checkout (no install)
+
+```bash
+git clone https://github.com/selezenart/commit-garden.git
+cd commit-garden
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/python -m commit_garden                        # start the plant
+.venv/bin/python -m commit_garden --install-autostart    # start it at every login
+```
+
+`--install-autostart` points the login item at the Python that ran the command, so run it
+with the same `.venv/bin/python` you start the plant with.
+
 ## Right-click menu
 
 | Entry | What it does |
