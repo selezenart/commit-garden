@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commit garden</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="column">
+  <div id="stage-wrap" class="stage-wrap">
+    <canvas id="stage" role="img" aria-label="Your plant"></canvas>
+  </div>
+  <h1><canvas id="title" aria-hidden="true"></canvas><span class="sr-only">Commit garden</span></h1>
+  <p class="intro">Every commit grows a leaf, and every fifth one opens a flower. Days without commits make it droop.</p>
+  <p id="status" class="status" aria-live="polite"></p>
+  <p id="detail" class="detail"></p>
+  <form id="commit-form" class="row">
+    <label for="msg" class="sr-only">Commit message</label>
+    <input id="msg" name="msg" maxlength="200" placeholder="fix: norminette tantrum" autocomplete="off">
+    <button type="submit">git commit</button>
+  </form>
+  <div class="row buttons">
+    <button type="button" id="day">A day passes</button>
+    <button type="button" id="replant">Replant</button>
+    <label for="plant" class="plant-label">Plant
+      <select id="plant">
+        <option value="sprout">sprout</option>
+        <option value="cactus">cactus</option>
+        <option value="sunflower">sunflower</option>
+        <option value="fern">fern</option>
+      </select>
+    </label>
+  </div>
+  <footer>
+    <p><a href="https://github.com/selezenart/commit-garden" target="_blank" rel="noopener">Get the real desktop widget</a> · MIT licensed</p>
+    <p id="saved-note">Your garden is saved in this browser only.</p>
+  </footer>
+</main>
+<dialog id="confirm" aria-labelledby="confirm-text">
+  <form method="dialog">
+    <p id="confirm-text"></p>
+    <div class="row">
+      <button type="submit" value="cancel" id="confirm-cancel" autofocus>Cancel</button>
+      <button type="submit" value="ok" id="confirm-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
