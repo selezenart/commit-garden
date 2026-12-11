@@ -15,10 +15,10 @@ wilted) the fallen petals are drawn. It counts commits from two sources:
 
 ## Install
 
-Requires Python 3.9 or newer. The only runtime dependency is
+Requires Python 3.9 or newer. Runtime dependencies:
 `PySide6-Essentials` (the Qt modules this app uses, without the large add-on modules of
-the full `PySide6` package), so the install is much smaller. `tomli` is added on Python
-older than 3.11.
+the full `PySide6` package, so the install is much smaller) and, on Python older than
+3.11, `tomli`.
 
 ```bash
 # recommended: isolated app

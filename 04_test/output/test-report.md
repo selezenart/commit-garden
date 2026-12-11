@@ -61,3 +61,18 @@ Integration script results: 1 Path agreement PASS; 2 Real commits, command/mood 
 
 - **M8 real position: pass.** Plant running on the real display (Retina, second screen arrangement). A real `git commit` in a hooked zsh wrote `{"stage":2,"health":1.0,"change":"grow","x":3879,"y":875,"screen":"Built-in Retina Display"}`. CoreGraphics reports the widget window at (3784, 780), 192 x 192 points, centre (3880, 876): within 1 point (Qt `QRect.center()` rounds down for even sizes). Global desktop points, origin top-left of the main display, as the contract says.
 - **M10 goblin glance: partial.** The glance is not wired into prompt-goblin's prompt yet (its task T22f, round 12, not built), so no real prompt can glance. Checked instead with prompt-goblin `build/round-11` parts on the real log: `glance.read_garden` read the real `grow` event (x 3879, y 875); `glance.side_for` gave `right` for a window left of the plant and `left` for one right of it; `mood.glance_display` gave `( ^ v ^)` / `(^ v ^ )` over love/happy and kept it pending over sad. Re-run end to end after prompt-goblin T22f lands (its T22g).
+
+## Release polish (T12-T14, 2026-12-11)
+
+Verdict: PASS (CI result itself only after push; Python 3.9 not run).
+
+| Criterion | Check | Result |
+|---|---|---|
+| T12 deterministic GIF | `make_gif.py` twice to scratch: identical sha256 `908dcc66...`, 76064 bytes, also identical to tracked `docs/garden.gif` (tracked file untouched) | PASS |
+| T12 GIF decodes | QImageReader: format gif, 83 frames, 192x216; header GIF89a; size < 1.5 MB | PASS |
+| T12 links | `python3 -I _tools/links.py`: 32 files, 23 links, 0 broken | PASS |
+| T13 Essentials | fresh Python 3.12 venv, `pip install .[dev]`: PySide6_Essentials 6.12.1 + shiboken6, no PySide6 | PASS |
+| T13 doctor, tests | `commit-garden doctor` exit 0; full pytest in that venv: 325 passed (offscreen, COMMIT_GARDEN_HOME / USELESS_FRIENDS_EVENTS / HOME redirected). Venv site-packages 379 MB | PASS |
+| T13 Python 3.9 | not available here | NOT RUN (manual / CI) |
+| T14 CI YAML | parses (ruby YAML; no actionlint); matrix 3 OS x 3.9/3.12/3.13; steps `pip install -e ".[dev]"`, `python -m pytest -q` match README Development section; QT_QPA_PLATFORM=offscreen; Linux Qt libs step | PASS |
+| T14 real run | needs a push to GitHub | MANUAL |

@@ -9,7 +9,7 @@ import pytest
 
 from test_acceptance import controller, goblin_line, spin, stop
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows (POSIX modes, O_APPEND)")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows")
 
 
 def garden_lines(p):
