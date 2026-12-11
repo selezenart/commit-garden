@@ -137,8 +137,7 @@ class PlantWidget(QWidget):
         if visible:
             self.show()
             self.move(pos)
-            if self._all_spaces:  # the native window was recreated: apply again
-                macos.set_all_spaces(self.winId, True)
+            # show() runs showEvent, which applies all-spaces once for the new native window
 
     def set_all_spaces(self, on: bool) -> None:
         self._all_spaces = on

@@ -86,8 +86,15 @@ def test_widget_passes_winid_callable(qapp, monkeypatch):
     assert seen and callable(seen[-1][0])
     n = len(seen)
     w.set_always_on_top(False)
-    assert len(seen) > n  # applied again after the window was recreated
+    assert len(seen) == n + 1  # exactly once for the recreated native window (via showEvent)
     w.close()
+
+
+def test_winid_not_read_off_cocoa(qapp, monkeypatch):
+    monkeypatch.setattr(macos.sys, "platform", "darwin")
+    called = []
+    assert macos.set_all_spaces(lambda: called.append(1) or 5, True) is False
+    assert not called
 
 
 # --- crash 2: single instance -----------------------------------------------
@@ -383,3 +390,52 @@ def test_f9_wayland_prefix(qapp, monkeypatch):
 
 def test_f10_solid_bg():
     assert widget.SOLID_BG.name() == "#2b2236"
+
+
+def test_r3_pending_evaluation_survives_midnight_while_scanning(qapp, tmp_path, monkeypatch):
+    monkeypatch.setattr(appmod, "resolve_author", lambda e: "me@x")
+    gate = []
+
+    def slow(repos, since, author, now_ts, cancel=None):
+        cancel.wait(5) if not gate else None
+        return ScanResult([], [], now_ts)
+
+    monkeypatch.setattr(appmod, "scan", slow)
+    clock = {"now": NOW}
+    st = GardenState()
+    st.last_day_evaluated = NOW.date() - timedelta(days=5)
+    c = make_ctrl(qapp, tmp_path, Config(repos=[str(tmp_path)]), st, lambda: clock["now"])
+    c.start_scan()
+    assert c._worker.isRunning()
+    clock["now"] = NOW + timedelta(days=1)
+    c.on_tick()
+    assert c._eval_pending is True
+    assert c.state.last_day_evaluated == NOW.date() - timedelta(days=5)
+    c.stop_scan()
+    c.widget.close()
+
+
+def test_r3_disconnected_sockets_are_deleted_subprocess(tmp_path):
+    r = run_py("""
+        import time, uuid
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtNetwork import QLocalSocket
+        from PySide6.QtWidgets import QApplication
+        from commit_garden import app as a
+        app = QApplication([])
+        name = "cg-" + uuid.uuid4().hex
+        si = a.SingleInstance(name)
+        assert si.listen()
+        for _ in range(5):
+            assert a.try_notify_running(name)  # connects, writes, disconnects: server never ran
+        end = time.time() + 2
+        while time.time() < end:
+            app.processEvents()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+            if not si.findChildren(QLocalSocket):
+                break
+            time.sleep(0.01)
+        print("children", len(si.findChildren(QLocalSocket)))
+    """, tmp_path)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "children 0" in r.stdout
