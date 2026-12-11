@@ -187,3 +187,27 @@ Milestone 5 (garden events, mood reactions, watering can). Creating/pushing the 
 - Fields: `stage = model.leaf_count(commits)`, `health = round(1 - wilt, 2)`, `x`, `y` = `frameGeometry().center()` in global coordinates (macOS: Qt logical points; X11: multiply by the screen's devicePixelRatio when Qt scaling is on), both null on Wayland and while hidden; `screen = QScreen.name()` or null. `source = "commit-garden"`, `v = 1`, `ts` local ISO 8601 with offset, seconds precision.
 - Our reader keeps ignoring `garden` (`KNOWN_EVENTS` stays `("commit", "mood")`).
 - Acceptance: `.venv/bin/python -m pytest -q` passes (offscreen by default). Tests: line format and JSON shape; each trigger writes exactly one line; start-up, drag, resize, hide/show and duplicate hashes write none; Wayland and hidden give x/y null; folder/file modes; Windows no-op; oversized line not written; reader ignores `garden`; the prompt-goblin integration script still passes all 8 checks.
+
+---
+
+## Release polish (owner-approved 2026-12-11)
+
+Three parallel tasks, disjoint files. Branch `polish/release-prep` from `main`.
+
+### T12 - README GIF rendered from the real drawing code
+- Goal: `docs/garden.gif` exists and the README GIF link resolves; the xfail for it turns into a pass.
+- Owns: new `_tools/make_gif.py`, new `docs/garden.gif`, the test that is currently xfailed for the GIF (remove the xfail only).
+- How: render frames with `commit_garden.render` (offscreen Qt), no screen recording. Sequence: sprout from 0 to ~20 commits growing (a sway on each new leaf), then a few days without commits wilting to crispy with fallen petals, then a commit perking it up; then a short strip of cactus, sunflower and fern. Transparent background is not reliable in GIF viewers: use a solid dark background close to the demo (`#2b2236`). Integer scale 4x, nearest neighbour. Write GIF89a with a small stdlib-only encoder in the script (palette < 256 colours, LZW, looping NETSCAPE block): no new dependencies. Deterministic: same input gives byte-identical output. Keep the file under ~1.5 MB.
+- Acceptance: `.venv/bin/python _tools/make_gif.py` writes `docs/garden.gif`; running it twice gives identical bytes; the GIF opens in macOS Preview / a browser (check by decoding it back with Qt `QImageReader` or `QMovie`, frame count > 1); `python3 -I _tools/links.py` passes; full pytest passes with no xfail.
+
+### T13 - smaller install and release metadata
+- Goal: depend on `PySide6-Essentials` instead of `PySide6`; add release metadata; version `1.1.0`.
+- Owns: `pyproject.toml`, `src/commit_garden/__init__.py` (version), `README.md` (install notes only: size, Essentials), any test that pins the version.
+- Check first that the code uses only modules shipped in PySide6-Essentials (QtCore, QtGui, QtWidgets, QtNetwork for QLocalServer/QLocalSocket). Add `[project.urls]` (Homepage/Source/Issues on github.com/selezenart/commit-garden), `classifiers` (MIT, Python 3.9-3.14, macOS/Linux/Windows, Environment :: X11 Applications :: Qt / MacOS X), `keywords`, `authors = [{ name = "selezenart" }]` (no email).
+- Acceptance: in a fresh throwaway venv in the scratch dir: `pip install .` pulls `PySide6-Essentials`, not `PySide6`; installed size reported; `commit-garden doctor` exits 0; full pytest in that venv passes (offscreen). Also a real Python 3.9 run if one is available (`uv python find 3.9` / pyenv); if not, say so.
+
+### T14 - CI
+- Goal: GitHub Actions runs the test suite on push and pull request.
+- Owns: new `.github/workflows/ci.yml`, README badge line only (top of `README.md`, coordinate: T13 edits only the install section).
+- Matrix: ubuntu-latest, macos-latest, windows-latest x Python 3.9 and 3.12 (plus 3.13). `QT_QPA_PLATFORM=offscreen`; on Ubuntu install the Qt runtime libs needed by offscreen (`libegl1`, `libxkbcommon0`, `libgl1`, `libfontconfig1`, `libdbus-1-3` or whatever PySide6-Essentials needs). `pip install -e ".[dev]"`, `python -m pytest -q`. Tests that are POSIX-only (file modes, pty) must already skip on Windows; if some do not, mark them with a skip on `sys.platform == "win32"` and list them in the note (owning those test lines only).
+- Acceptance: `actionlint` if available, else YAML parses; workflow cannot run locally, so the real result comes after the push (note says so).
