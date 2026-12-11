@@ -439,3 +439,31 @@ def test_r3_disconnected_sockets_are_deleted_subprocess(tmp_path):
     """, tmp_path)
     assert r.returncode == 0, r.stderr[-800:]
     assert "children 0" in r.stdout
+
+
+def test_run_exception_after_scan_start_does_not_abort(tmp_path):
+    """run() starts the git scan before the tray and widget exist; if one of them raises,
+    the scan thread must be stopped before interpreter shutdown (Qt aborts on a running QThread)."""
+    r = run_py("""
+        from pathlib import Path
+        from commit_garden import app as a
+        tmp = Path(".").resolve()
+        cfg = a.config_path()
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text('repos = ["%s"]\\n' % tmp.as_posix(), encoding="utf-8")
+        a.resolve_author = lambda e: "me@x"
+        def slow(repos, since, author, now_ts, cancel=None):
+            cancel.wait(10)
+            return a.ScanResult([], [], now_ts) if hasattr(a, "ScanResult") else None
+        a.scan = slow
+        def boom(self):
+            w = self._worker
+            print("scan-running", w is not None and w.isRunning(), flush=True)
+            raise RuntimeError("boom in setup_tray")
+        a.GardenController.setup_tray = boom
+        a.run()
+    """, tmp_path)
+    assert r.returncode == 1, (r.returncode, r.stderr[-800:])
+    assert "boom in setup_tray" in r.stderr
+    assert "QThread: Destroyed" not in r.stderr
+    assert "scan-running True" in r.stdout  # the exception really hit while a scan was running
