@@ -1,1 +1,1 @@
-pass
+fail: CHANGES NEEDED - 1 blocker: test_garden_events.py:60 and :99 are unmarked but need a real write, so they fail on Windows CI (confirmed with a no-op writer emulation). Round-1 findings 2-5 fixed, 1 partly. See review.md.
