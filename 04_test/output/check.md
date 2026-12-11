@@ -1,3 +1,3 @@
 pass
 
-Automated: 258 passed, 1 xfailed. Open items: docs/garden.gif missing (owner), manual desktop/Linux/Windows/py3.9 steps in test-report.md.
+v1.1: 320 passed, 1 xfailed (garden.gif, owner); prompt-goblin integration 8/8 PASS. Manual M8-M10 in test-report.md.

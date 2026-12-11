@@ -35,3 +35,24 @@ Throwaway venv (python3.12) under a scratch dir, `pip install .` from a copy of 
 - M5 Python 3.9: `python3.9 -m venv v && v/bin/pip install . && v/bin/commit-garden doctor`.
 - M6 README GIF: record `docs/garden.gif` (owner action).
 - M7 Compare `02_build/output/preview-sprout.png` with demo-reference.png (owner glance, per T03).
+
+---
+
+# v1.1 round (T10 + T11, branch feature/v1.1-garden-events)
+
+Verdict: **PASS** (automated). Full suite `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` -> 320 passed, 1 xfailed (xfail = missing `docs/garden.gif`, owner action). New file: `tests/test_acceptance_v11.py` (3 end-to-end tests). No production code changed. Real display and real event log never used (tmp events file via conftest).
+
+| Criterion | Test | Result |
+|---|---|---|
+| Goblin-format commit appended -> exactly one `garden` grow line in the same file, correct stage/health; reader neither counts it nor loops | test_acceptance_v11::test_goblin_commit_appends_one_garden_grow_line_no_loop (running controller + watcher; 2 commits -> stage 1, 2, health 1.0, 4 lines total after 1 s settle, commits == 2) | PASS |
+| Duplicate hash -> nothing | test_acceptance_v11::test_duplicate_hash_appends_nothing; also test_garden_events | PASS |
+| Replant -> one event | test_acceptance_v11::test_replant_appends_exactly_one (stage 0, health 1.0); species change in test_garden_events | PASS |
+| Line format, triggers, no events on start-up/drag/resize/hide, Wayland/hidden null x/y, modes, Windows no-op, oversized, reader ignores `garden` | test_writer, test_garden_events (T11 author tests) | PASS |
+| T10: prompt-goblin integration script, 8 checks | `cd ~/Documents/prompt-goblin && .venv/bin/python -B _tools/integration_commit_garden.py` | PASS 8/8 |
+
+Integration script results: 1 Path agreement PASS; 2 Real commits, command/mood events parsed PASS; 3 Tailing + restart with saved cursor PASS; 4 log_commit_messages=false -> message null PASS; 5 Long/unicode message cut to <4096 bytes PASS; 6 Trim (new inode), no commit counted twice PASS; 7 Concurrency (200 commits while polling) PASS; 8 Contract text diff between the two SOWs PASS. Its own report: `~/Documents/prompt-goblin/04_test/output/integration-commit-garden.md`.
+
+## Manual (v1.1)
+- M8 macOS: run `commit-garden` with `USELESS_FRIENDS_EVENTS` pointed at a scratch file; `git commit` in a goblin shell; the file gets one `garden` line whose x, y match the widget centre on screen (Qt logical points), screen name set. Hide the widget, commit: x/y null.
+- M9 Linux X11 with scaling, and Wayland: x/y scaled by devicePixelRatio on X11, null on Wayland.
+- M10 real goblin glance toward the widget (prompt-goblin side).
