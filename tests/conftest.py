@@ -1,7 +1,12 @@
 """Test isolation: never touch the real home, config, state or event log."""
 from __future__ import annotations
 
-import pytest
+import os
+
+# before any Qt import: a plain `pytest -q` must never create a QApplication on the real display
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -22,4 +27,5 @@ def qapp():
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
+    assert app.platformName() == "offscreen", "tests must run on the offscreen platform"
     yield app

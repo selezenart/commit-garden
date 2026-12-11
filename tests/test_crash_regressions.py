@@ -171,7 +171,7 @@ def test_scan_skipped_while_running(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(appmod, "resolve_author", lambda e: "me@x")
     calls = []
 
-    def slow(repos, since, author, now_ts):
+    def slow(repos, since, author, now_ts, cancel=None):
         calls.append(1)
         time.sleep(0.4)
         return ScanResult([], [], now_ts)
@@ -202,8 +202,8 @@ def test_quit_mid_scan_subprocess(tmp_path):
         tmp = Path(".").resolve()
         app = QApplication([])
         a.resolve_author = lambda e: "me@x"
-        def slow(repos, since, author, now_ts):
-            time.sleep(1.0)
+        def slow(repos, since, author, now_ts, cancel=None):
+            cancel.wait(10)
             return ScanResult([], [], now_ts)
         a.scan = slow
         c = a.GardenController(Config(repos=[str(tmp)]), [], GardenState(), None,
@@ -218,6 +218,69 @@ def test_quit_mid_scan_subprocess(tmp_path):
     """, tmp_path)
     assert r.returncode == 0, r.stderr[-800:]
     assert "done 0" in r.stdout
+
+
+def test_quit_mid_scan_is_fast_when_cancellable(tmp_path):
+    t0 = time.monotonic()
+    test_quit_mid_scan_subprocess(tmp_path)  # fake scan waits on the cancel event (up to 10 s)
+    assert time.monotonic() - t0 < 8
+
+
+def test_quit_with_stubborn_scan_exits_via_os_exit(tmp_path):
+    r = run_py("""
+        import time
+        from datetime import datetime
+        from pathlib import Path
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from commit_garden import app as a
+        from commit_garden.config import Config
+        from commit_garden.core import GardenState
+        from commit_garden.sources.gitscan import ScanResult
+        tmp = Path(".").resolve()
+        app = QApplication([])
+        a.SCAN_WAIT_MS = 300
+        a.resolve_author = lambda e: "me@x"
+        a.scan = lambda repos, since, author, now_ts, cancel=None: (time.sleep(15), ScanResult([], [], 1))[1]
+        c = a.GardenController(Config(repos=[str(tmp)]), [], GardenState(), None,
+                               tmp / "s.json", tmp / "c.toml", lambda: datetime(2026, 12, 11, 12))
+        c.start()
+        c.start_scan()
+        QTimer.singleShot(100, c.quit)
+        app.exec()
+        print("not reached")
+    """, tmp_path, timeout=12)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert "not reached" not in r.stdout
+    assert (tmp_path / "s.json").exists()  # state saved before os._exit
+
+
+def test_run_cancellable_kills_child(tmp_path):
+    import threading
+    from commit_garden.sources.gitscan import ScanCancelled, run_cancellable
+    ev = threading.Event()
+    threading.Timer(0.3, ev.set).start()
+    t0 = time.monotonic()
+    with pytest.raises(ScanCancelled):
+        run_cancellable(["sleep", "30"], ev, 20)
+    assert time.monotonic() - t0 < 3
+
+
+def test_scan_cancel_between_repos(tmp_path):
+    import threading
+    from commit_garden.sources.gitscan import scan
+    ev = threading.Event()
+    seen = []
+
+    def run(args, **kw):
+        seen.append(args[2])
+        ev.set()
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    a = tmp_path / "a"; a.mkdir()
+    b = tmp_path / "b"; b.mkdir()
+    scan([a, b], 0, "me", 1, run=run, cancel=ev)
+    assert len(seen) == 1
 
 
 # --- review fixes -------------------------------------------------------------

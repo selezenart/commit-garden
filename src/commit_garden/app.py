@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import getpass
 import hashlib
+import os
+import threading
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -28,7 +30,7 @@ from .widget import is_wayland
 SCAN_INTERVAL_MS = 600_000
 SCAN_OVERLAP_S = 120
 NO_AUTHOR_HINT = "set author_email in config"
-SCAN_WAIT_MS = 20_000  # bound for waiting on a running scan at quit
+SCAN_WAIT_MS = 3_000  # bound for waiting on a cancelled scan at quit
 
 
 # --- CLI ---------------------------------------------------------------
@@ -162,6 +164,7 @@ class GardenController(QObject):
         self._scan_timer = None  # type: Optional[QTimer]
         self._tray_menu = None  # type: Optional[QMenu]
         self._eval_pending = False
+        self._cancel = threading.Event()  # set once: the app is quitting
         self._day_timer = None  # type: Optional[QTimer]
         self._scan_errors = []  # type: List[str]
         self._no_author = False
@@ -257,6 +260,8 @@ class GardenController(QObject):
         self._after_change(n)
 
     def on_scan(self, result: ScanResult) -> None:
+        if self._cancel.is_set():  # cancelled scan: partial, do not advance last_scan_ts
+            return
         n = self._count(result.commits)
         self._evaluate_pending()
         self.state.last_scan_ts = result.finished_ts
@@ -336,7 +341,8 @@ class GardenController(QObject):
         last = self.state.last_scan_ts
         since = last - SCAN_OVERLAP_S if last is not None else first_since(now)
         now_ts = int(now.timestamp())
-        worker = GitScanWorker(lambda: scan(repos, since, author, now_ts), self)
+        cancel = self._cancel
+        worker = GitScanWorker(lambda: scan(repos, since, author, now_ts, cancel=cancel), self)
         worker.finished_scan.connect(self.on_scan)
         worker.finished.connect(self._on_worker_finished)  # bound method: runs on the GUI thread
         self._worker = worker
@@ -350,15 +356,18 @@ class GardenController(QObject):
             w.deleteLater()
 
     def stop_scan(self) -> None:
-        """Stop the scan timer and wait (bounded) for a running scan; safe to call twice."""
+        """Cancel a running scan (git child killed) and wait a short bound; safe to call twice.
+
+        If the thread still runs after the bound, save and `os._exit(0)`: never `terminate()`,
+        never destroy a running QThread.
+        """
+        self._cancel.set()
         if self._scan_timer is not None:
             self._scan_timer.stop()
         w = self._worker
-        if w is not None and w.isRunning():
-            w.quit()
-            if not w.wait(SCAN_WAIT_MS):
-                w.terminate()  # last resort: a QThread must not be destroyed while running
-                w.wait(2000)
+        if w is not None and w.isRunning() and not w.wait(SCAN_WAIT_MS):
+            self.save()
+            os._exit(0)
 
     # -- view --
     def hints(self) -> List[str]:
