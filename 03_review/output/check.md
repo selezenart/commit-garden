@@ -1,1 +1,1 @@
-fail: 2 should-fix open (terminate() fallback in stop_scan; conftest builds QApplication on cocoa before offscreen is set)
+fail: 4 nits open (macos winId order, midnight pending eval, double set_all_spaces, disconnected socket leak); no blocker or should-fix

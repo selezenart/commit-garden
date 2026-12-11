@@ -22,7 +22,7 @@ Verdict: **PASS** (automated). Full suite: `QT_QPA_PLATFORM=offscreen .venv/bin/
 - Runtime import under /usr/bin/python3 (3.9.6) of core/model/state/events: could not complete beyond config.py because `tomli` is not installed there (expected). PySide6 not installed under 3.9, so a real 3.9 run is manual (M5).
 
 ## Install check
-Throwaway venv (python3.12) under `/private/tmp/claude-501/s/855899626066/scratchpad/run1/v`, `pip install .` from a copy of the repo: ok. `commit-garden doctor` with env pointed into scratch: exit 0, prints version, Qt, platform, events (not found), config ok, state, git, author.
+Throwaway venv (python3.12) under a scratch dir, `pip install .` from a copy of the repo: ok. `commit-garden doctor` with env pointed into scratch: exit 0, prints version, Qt, platform, events (not found), config ok, state, git, author.
 
 ## Observation (not a failure)
 - After a failed state save at startup, the "could not save state" hint shows only from the next refresh (start() refreshes before save()). Cosmetic.
