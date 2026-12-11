@@ -30,7 +30,9 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 - 00_brief: SOW received 2026-12-11, plus [addendum](00_brief/addendum-2026-12-11.md) (demo look, plant species, public GitHub repo).
 - 01_architecture: pass 2026-12-11 (`01_architecture/output/check.md`).
-- 02_build: wave 1 (T01) next.
+- 02_build: T01-T09 built; fix round F01 (3 native crashes + review findings, 2 rounds) done.
+- 03_review: round 3 = `fail: 4 nits open` (0 blockers, 0 should-fix). Fix-round limit reached: waits for the owner (accept nits or run round 4).
+- 04_test: pass (`04_test/output/test-report.md`); manual checks M1-M7 there wait for the owner.
 
 ## Rules
 
