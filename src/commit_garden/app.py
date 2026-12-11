@@ -509,9 +509,14 @@ def run() -> int:
     ctrl = GardenController(cfg, hints, state, state_hint, state_path(), config_path())
     ctrl.start()
     single.show_requested.connect(ctrl.bring_to_front)
-    ctrl.start_sources()
-    ctrl.setup_tray()
-    ctrl.show_widget()
     app.aboutToQuit.connect(ctrl.stop_scan)
     app.aboutToQuit.connect(ctrl.save)
-    return app.exec()
+    try:
+        ctrl.start_sources()
+        ctrl.setup_tray()
+        ctrl.show_widget()
+        return app.exec()
+    finally:
+        # Any exit path, including an exception before or during exec(): never leave a
+        # running scan thread for interpreter shutdown to destroy (Qt aborts on that).
+        ctrl.stop_scan()
