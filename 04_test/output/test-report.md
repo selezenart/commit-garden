@@ -56,3 +56,8 @@ Integration script results: 1 Path agreement PASS; 2 Real commits, command/mood 
 - M8 macOS: run `commit-garden` with `USELESS_FRIENDS_EVENTS` pointed at a scratch file; `git commit` in a goblin shell; the file gets one `garden` line whose x, y match the widget centre on screen (Qt logical points), screen name set. Hide the widget, commit: x/y null.
 - M9 Linux X11 with scaling, and Wayland: x/y scaled by devicePixelRatio on X11, null on Wayland.
 - M10 real goblin glance toward the widget (prompt-goblin side).
+
+## v1.1 manual results (2026-12-11, macOS)
+
+- **M8 real position: pass.** Plant running on the real display (Retina, second screen arrangement). A real `git commit` in a hooked zsh wrote `{"stage":2,"health":1.0,"change":"grow","x":3879,"y":875,"screen":"Built-in Retina Display"}`. CoreGraphics reports the widget window at (3784, 780), 192 x 192 points, centre (3880, 876): within 1 point (Qt `QRect.center()` rounds down for even sizes). Global desktop points, origin top-left of the main display, as the contract says.
+- **M10 goblin glance: partial.** The glance is not wired into prompt-goblin's prompt yet (its task T22f, round 12, not built), so no real prompt can glance. Checked instead with prompt-goblin `build/round-11` parts on the real log: `glance.read_garden` read the real `grow` event (x 3879, y 875); `glance.side_for` gave `right` for a window left of the plant and `left` for one right of it; `mood.glance_display` gave `( ^ v ^)` / `(^ v ^ )` over love/happy and kept it pending over sad. Re-run end to end after prompt-goblin T22f lands (its T22g).
