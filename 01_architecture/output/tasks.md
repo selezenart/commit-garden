@@ -211,3 +211,141 @@ Three parallel tasks, disjoint files. Branch `polish/release-prep` from `main`.
 - Owns: new `.github/workflows/ci.yml`, README badge line only (top of `README.md`, coordinate: T13 edits only the install section).
 - Matrix: ubuntu-latest, macos-latest, windows-latest x Python 3.9 and 3.12 (plus 3.13). `QT_QPA_PLATFORM=offscreen`; on Ubuntu install the Qt runtime libs needed by offscreen (`libegl1`, `libxkbcommon0`, `libgl1`, `libfontconfig1`, `libdbus-1-3` or whatever PySide6-Essentials needs). `pip install -e ".[dev]"`, `python -m pytest -q`. Tests that are POSIX-only (file modes, pty) must already skip on Windows; if some do not, mark them with a skip on `sys.platform == "win32"` and list them in the note (owning those test lines only).
 - Acceptance: `actionlint` if available, else YAML parses; workflow cannot run locally, so the real result comes after the push (note says so).
+
+---
+
+## Browser toy (itch.io), design: [design-web.md](design-web.md)
+
+Branch `feature/web-toy` from `main`. Every task: no npm deps, no network, no names/emails/absolute
+paths in committed files. JS tests run from the repo root with Node 24:
+`node --test "web/test/*.test.mjs"` (a single file: `node --test web/test/<name>.test.mjs`).
+Python: `.venv/bin/python -m pytest -q` (offscreen by default).
+
+Waves (files are disjoint inside a wave):
+- Wave A, parallel: T15 fixtures, T18 scene + font, T20 itch packaging.
+- Wave B, parallel (need T15's fixtures to pass acceptance): T16 model + storage + toy, T17 render port.
+  T16/T17 may start in wave A against the fixture shape in design-web 8.2/8.3; their acceptance runs
+  once T15 is merged.
+- Wave C: T19 page (needs T16, T17, T18), T21 CI (needs T15-T17). T19 and T21 are parallel.
+
+### T15 - Python fixture exporter
+- Goal: design-web 8.1-8.3. Committed JSON that the JS ports must match.
+- Owns: new `_tools/export_web_fixtures.py`, new `web/test/fixtures/render.json`,
+  new `web/test/fixtures/model.json`, new `tests/test_web_fixtures.py`.
+- Interface: CLI `[--check]`; importable `build_render_fixture() -> dict`, `build_model_fixture() -> dict`;
+  JSON shapes exactly as design-web 8.2 / 8.3 (camelCase snapshot keys, per-case palette, `.` + `0-9a-zA-Z`).
+  Imports `CASES` from `tests/regen_goldens.py` (by path), does not copy it. Python 3.9 syntax.
+- Depends on: none. parallel: yes.
+- Acceptance: `.venv/bin/python _tools/export_web_fixtures.py` writes both files; running it again
+  leaves `git diff --stat web/test/fixtures` empty; `--check` exits 0, and exits 1 after editing one
+  pixel char in `render.json` by hand (then restore); `tests/test_web_fixtures.py` asserts the
+  committed files equal `build_*_fixture()` (parsed JSON), every render case has 48 rows of 48 chars,
+  palette < 62, the case list covers all 4 species with the 11 golden cases each, and the model
+  fixture contains the scenarios listed in design-web 8.3 (by name); full pytest passes.
+  `grep -nE '/Users/|/home/|@[a-z0-9-]+\.[a-z]+' web/test/fixtures/*.json` finds nothing.
+- Owner needed: no.
+
+### T16 - JS model, storage and toy controller
+- Goal: design-web 4, 5, 6.
+- Owns: new `web/js/model.js`, `web/js/storage.js`, `web/js/toy.js`, `web/package.json`,
+  `web/test/model.test.mjs`, `web/test/storage.test.mjs`, `web/test/toy.test.mjs`.
+- Interface: exactly the exports in design-web 4-6 (names, parameters, return shapes, constants).
+- Depends on: T15 (fixture `model.json`) for acceptance. parallel: yes with T17, T18, T20.
+- Acceptance: `node --test web/test/model.test.mjs web/test/storage.test.mjs web/test/toy.test.mjs`
+  passes. Tests: every `model.json` scenario snapshot equal (design-web 8.4); inputs never mutated
+  (deep-frozen garden); storage: null storage, throwing `getItem`/`setItem`, missing key, bad JSON,
+  `v: 2`, a non-object, and each field invalid in turn (wrong type, negative commits, wilt 7, bad date
+  "2026-02-30", uppercase/short hashes, 600 hashes, 450 days) -> sanitized as specified, never
+  throws; `saveToy` false on quota error; round trip load(save(x)) == x. Toy (fake storage, fixed
+  `now`, counter `makeHash`): start evaluates days; commit with empty message uses "wip", is saved,
+  sets last message; 3 x `dayPasses()` with no commits -> wilt 0.75 and "crispy" after the 4th;
+  commit after that lowers wilt by 0.5; `replant` keeps seen hashes; `changePlant` same/unknown is a
+  no-op; real date advancing in `now` + `refresh()` wilts; status `line` "1 commit · thriving" and
+  "7 commits · crispy. please commit."; `detail` omits the health line.
+- Owner needed: no.
+
+### T17 - JS render port (all four species)
+- Goal: design-web 7: the same 48x48 pixels as the Python renderer.
+- Owns: new `web/js/render/{base,sprout,cactus,sunflower,fern,index}.js`, `web/test/render.test.mjs`.
+- Interface: design-web 7 exports. Imports `stemHeight`, `leafCount`, `flowerCount` from
+  `web/js/model.js` (T16). If T16 is not merged yet, the implementer may add a temporary local copy
+  of those three one-liners inside `base.js` and switch to the import before review (note it).
+- Depends on: T15 (fixture `render.json`) for acceptance; T16 for the final import. parallel: yes.
+- Acceptance: `node --test web/test/render.test.mjs` passes: every fixture case pixel-identical
+  (failure message names case, differing count, first 5 pixels); unknown species == sprout; two
+  renders identical; `Canvas.set` ignores out-of-bounds; no `Math.random`, `Date`, `Math.round` or
+  `document` in `web/js/render/` (`grep -rnE 'Math\.random|Date|Math\.round|document' web/js/render`
+  finds nothing). If a sway case differs only at an x.5 boundary (design-web R1), stop and report.
+- Owner needed: no.
+
+### T18 - scene and pixel font
+- Goal: design-web 10, 11.
+- Owns: new `web/js/scene.js`, `web/js/font.js`, `web/test/scene.test.mjs`, `web/test/font.test.mjs`.
+- Interface: design-web 10.1 / 11 exports. `composeScene` takes any object with `get(x, y)`
+  returning -1 or `0xRRGGBB` (the T17 `Canvas`); tests use a tiny fake, so no dependency on T17.
+  `lerpRgb` for the sky: local copy of the one-line formula is fine (no import from render/ to keep
+  the wave parallel) - or import from `render/base.js` once T17 is merged.
+- Depends on: none. parallel: yes.
+- Acceptance: `node --test web/test/scene.test.mjs web/test/font.test.mjs` passes. Tests:
+  `composeScene` length 64*56*4, all alpha 255, sky top/bottom rows and ground colours, every star
+  pixel, a plant pixel overwrites at (PLANT_X + x, PLANT_Y + y), transparent plant pixels do not;
+  `fitScale` for (336, 500, 3) -> 15, (336, 500, 1) -> 5, (20, 20, 1) -> 1, (1000, 300, 2) ->
+  floor(600/56) = 10, dpr 1.5 cases give integers; `textMask("Commit garden")` height 9, width = sum
+  of glyph widths + gaps, every glyph rectangular and only `#`/`.`, unknown char -> 3 px space.
+- Owner needed: no.
+
+### T19 - page: HTML, CSS, DOM wiring
+- Goal: design-web 9 (and 10.2 painting): the playable toy matching `demo-reference.png`.
+- Owns: new `web/index.html`, `web/style.css`, `web/js/app.js`.
+- Interface: uses only the exports of T16 (`createToy`), T17 (`render`), T18 (`composeScene`,
+  `fitScale`, `SCENE_W`, `SCENE_H`, `textMask`). No game logic in `app.js`.
+- Depends on: T16, T17, T18. parallel: yes with T21.
+- Acceptance: `node --test "web/test/*.test.mjs"` still passes; `python3 -m http.server -d web 8000`
+  and open http://localhost:8000 in a desktop browser: no console errors, no network requests other
+  than the page's own files (DevTools network tab); the HTML validates structurally (every control
+  labelled, one `h1`, `lang="en"`); `grep -rnE 'https?://' web/index.html web/style.css web/js`
+  shows only the GitHub repo URL. Manual checks for the implementer (headless OK, describe results in
+  the note): commit via Enter and via button grows a leaf and sways; with reduced motion emulated no
+  sway; "A day passes" x4 -> "crispy. please commit." and brown plant; Replant and plant change show
+  the dialog, Cancel/Esc change nothing (select reverts); reload keeps the garden; storage blocked
+  (DevTools or a stub) -> footer message and the toy still works; Tab order reaches every control
+  with a visible focus ring; at 360 px width no horizontal scroll and the stage is integer-scaled and
+  crisp; DPR 1, 2 and 1.5 emulation crisp.
+- Owner needed: yes, M-W1 (below).
+
+### T20 - itch.io zip tool and page kit
+- Goal: design-web 12.
+- Owns: new `_tools/build_itch_zip.py`, `web/ITCH.md`, `tests/test_build_itch_zip.py`.
+- Interface: `build_zip(web_dir: Path, out: Path) -> List[str]` (returns the zip entry names; raises
+  `ValueError` naming file and line on a forbidden string) plus the CLI `[--out PATH]`, default
+  `dist/commit-garden-web.zip`. Python 3.9 syntax, stdlib only.
+- Depends on: none (tests build a fake `web/` tree in `tmp_path`). parallel: yes.
+- Acceptance: `.venv/bin/python -m pytest -q tests/test_build_itch_zip.py` passes: only
+  index.html/style.css/js/**.js included, `index.html` at the zip root, `test/`, `package.json`,
+  `ITCH.md`, dotfiles excluded; two builds byte-identical; a file containing `https://example.com`,
+  `/Users/x`, `/home/x` or `a@b.co` is rejected; the GitHub repo URL is allowed. Full pytest passes.
+  `python3 -I _tools/links.py` passes (ITCH.md links). After T19 exists:
+  `.venv/bin/python _tools/build_itch_zip.py` prints path, count, size, and `git status` shows no
+  `dist/` file.
+- Owner needed: yes, M-W2 (below).
+
+### T21 - CI runs the JS tests
+- Goal: GitHub Actions runs `node --test` on push / PR; fixture freshness is already in pytest (T15).
+- Owns: `.github/workflows/ci.yml` (new job `web` only; the existing `test` job unchanged),
+  `README.md` (one short "Browser toy" line under the existing intro: what it is, link to
+  `web/ITCH.md`; itch URL added later by the owner).
+- Job: `ubuntu-latest`, `actions/checkout@v4`, `actions/setup-node@v4` with `node-version: 24`,
+  `node --test "web/test/*.test.mjs"`, timeout 10 min.
+- Depends on: T15, T16, T17 (test files must exist). parallel: yes with T19.
+- Acceptance: `actionlint` if available, else
+  `ruby -ryaml -e 'YAML.load_file(ARGV[0])' .github/workflows/ci.yml` exits 0 (say which); the `node --test` command from the job passes
+  locally; `python3 -I _tools/links.py` passes. Real result after push (note says so).
+- Owner needed: no.
+
+### Manual checks for the owner (browser toy)
+- M-W1 (T19): open the local preview on a phone (same Wi-Fi, `http.server --bind 0.0.0.0`) and on
+  desktop Safari/Chrome/Firefox: looks like `demo-reference.png`, crisp pixels, all buttons work,
+  garden survives reload.
+- M-W2 (T20): create the itch.io page with `web/ITCH.md`, upload `dist/commit-garden-web.zip` as a
+  draft, check the embed (size, mobile, saving across reload inside the iframe, the GitHub link
+  opens), then publish.
