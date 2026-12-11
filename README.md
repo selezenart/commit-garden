@@ -1,9 +1,10 @@
 # commit-garden
 
+[![CI](https://github.com/selezenart/commit-garden/actions/workflows/ci.yml/badge.svg)](https://github.com/selezenart/commit-garden/actions/workflows/ci.yml)
+
 A tiny pixel plant that lives on your desktop and grows with every git commit.
 Skip a day and it starts to wilt; commit again and it recovers.
 
-<!-- TODO: record the demo and save it as docs/garden.gif (owner action) -->
 ![commit-garden demo](docs/garden.gif)
 
 The window is frameless and transparent: only the pot, the plant and (when it is very
@@ -14,7 +15,10 @@ wilted) the fallen petals are drawn. It counts commits from two sources:
 
 ## Install
 
-Requires Python 3.9 or newer. The only runtime dependency is PySide6.
+Requires Python 3.9 or newer. The only runtime dependency is
+`PySide6-Essentials` (the Qt modules this app uses, without the large add-on modules of
+the full `PySide6` package), so the install is much smaller. `tomli` is added on Python
+older than 3.11.
 
 ```bash
 # recommended: isolated app

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date, timedelta
 
 import pytest
@@ -11,6 +12,8 @@ from commit_garden import widget as widgetmod
 from commit_garden.core import GardenState
 from commit_garden.sources.events import Event
 from test_app import NOW, Clock, commit_event, spin  # noqa: F401  (make fixture below)
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows (POSIX modes, O_APPEND)")
 
 H = ["%07x" % i for i in range(0xabc1, 0xabc6)]
 

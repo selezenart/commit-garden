@@ -4,13 +4,18 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from datetime import datetime, timezone, timedelta
+
+import pytest
 
 from commit_garden.sources.events import EventLogReader
 from commit_garden.sources import writer
 from commit_garden.state import load_state  # noqa: F401  (keeps import surface honest)
 
 DATA = {"stage": 7, "health": 0.75, "change": "grow", "x": 1, "y": 2, "screen": "S"}
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows (POSIX modes, O_APPEND)")
 
 
 def test_line_format_and_json_shape(tmp_path):
