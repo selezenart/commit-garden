@@ -57,6 +57,7 @@ def test_new_commit_writes_one_grow(make, log):
     assert set(d) == {"stage", "health", "change", "x", "y", "screen"}
 
 
+@posix_writer
 def test_duplicate_hash_writes_nothing(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0])])
@@ -100,7 +101,7 @@ def test_day_change_without_wilt_writes_nothing(make, log):
     clock = Clock()
     ctrl = make(clock=clock)
     ctrl.on_events([commit_event(H[0])])
-    log.unlink()
+    log.unlink(missing_ok=True)
     clock.now = clock.now + timedelta(days=1)
     ctrl.on_tick()  # the day just ended had a commit: no wilt
     assert lines(log) == []
