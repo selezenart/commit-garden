@@ -1,0 +1,409 @@
+"""App wiring: CLI, single instance, tray and the controller (design 11)."""
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import model
+from .config import Config, ensure_config_file, expand_repos, load_config, resolve_events_path
+from .core import CommitEvent, GardenState
+from .paths import config_path, state_dir, state_path
+from .render import render
+from .sources.events import Event, EventLogReader, to_commit
+from .sources.gitscan import (ScanResult, first_since, resolve_author, scan)
+from .sources.qt_adapters import EventLogWatcher, GitScanWorker
+from .state import load_state, save_state
+
+SCAN_INTERVAL_MS = 600_000
+SCAN_OVERLAP_S = 120
+NO_AUTHOR_HINT = "set author_email in config"
+
+
+# --- CLI ---------------------------------------------------------------
+def parse_args(argv: List[str]) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="commit-garden",
+                                description="A tiny pixel plant that grows with your commits.")
+    p.add_argument("command", nargs="?", choices=["doctor"], help="doctor: print a diagnostic report")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--install-autostart", action="store_true", help="start at login")
+    g.add_argument("--uninstall-autostart", action="store_true", help="remove the login entry")
+    return p.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args.command == "doctor":
+        from . import doctor
+        return doctor.main(out=sys.stdout)
+    if args.install_autostart:
+        from . import autostart
+        try:
+            print("Autostart installed: %s" % autostart.install())
+            return 0
+        except OSError as exc:
+            print("Could not install autostart: %s" % exc)
+            return 1
+    if args.uninstall_autostart:
+        from . import autostart
+        try:
+            removed = autostart.uninstall()
+        except OSError as exc:
+            print("Could not remove autostart: %s" % exc)
+            return 1
+        print("Autostart removed." if removed else "No autostart entry found.")
+        return 0 if removed else 1
+    return run()
+
+
+# --- single instance -----------------------------------------------------
+def instance_name() -> str:
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = ""
+    digest = hashlib.sha1((user + str(state_dir())).encode("utf-8")).hexdigest()[:10]
+    return "commit-garden-" + digest
+
+
+def try_notify_running(name: str, timeout_ms: int = 500) -> bool:
+    """True if another instance answered (and was asked to show itself)."""
+    sock = QLocalSocket()
+    sock.connectToServer(name)
+    if not sock.waitForConnected(timeout_ms):
+        return False
+    sock.write(b"show\n")
+    sock.flush()
+    sock.waitForBytesWritten(timeout_ms)
+    sock.disconnectFromServer()
+    if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+        sock.waitForDisconnected(timeout_ms)
+    return True
+
+
+class SingleInstance(QObject):
+    show_requested = Signal()
+
+    def __init__(self, name: Optional[str] = None, parent=None) -> None:
+        super().__init__(parent)
+        self._name = name or instance_name()
+        self._server = QLocalServer(self)
+        self._server.newConnection.connect(self._on_connection)
+        self._clients = []  # type: list
+
+    def listen(self) -> bool:
+        if self._server.listen(self._name):
+            return True
+        QLocalServer.removeServer(self._name)  # stale socket from a crash
+        return self._server.listen(self._name)
+
+    def close(self) -> None:
+        self._server.close()
+
+    def _on_connection(self) -> None:
+        while self._server.hasPendingConnections():
+            sock = self._server.nextPendingConnection()
+            self._clients.append(sock)  # child of the server; freed with it
+            sock.readyRead.connect(self._on_ready)
+            if sock.bytesAvailable():
+                self._read(sock)
+
+    def _on_ready(self) -> None:
+        for sock in list(self._clients):
+            if sock.bytesAvailable():
+                self._read(sock)
+
+    def _read(self, sock) -> None:
+        data = bytes(sock.readAll())
+        if b"show" in data:
+            self.show_requested.emit()
+
+
+# --- controller ----------------------------------------------------------
+class GardenController(QObject):
+    def __init__(self, cfg: Config, cfg_hints: List[str], state: GardenState,
+                 state_hint: Optional[str], state_file: Path, config_file: Path,
+                 clock: Callable[[], datetime] = datetime.now, parent=None) -> None:
+        super().__init__(parent)
+        self.cfg = cfg
+        self.cfg_hints = list(cfg_hints)
+        self.state = state
+        self.state_hint = state_hint
+        self.state_file = Path(state_file)
+        self.config_file = Path(config_file)
+        self.clock = clock
+        self.widget = None  # type: Optional[object]
+        self.tray = None  # type: Optional[QSystemTrayIcon]
+        self.reader = None  # type: Optional[EventLogReader]
+        self.watcher = None  # type: Optional[EventLogWatcher]
+        self._worker = None  # type: Optional[GitScanWorker]
+        self._scan_timer = None  # type: Optional[QTimer]
+        self._day_timer = None  # type: Optional[QTimer]
+        self._scan_errors = []  # type: List[str]
+        self._no_author = False
+        self._save_error = False
+        self._today = clock().date()
+
+    # -- setup --
+    def start(self) -> None:
+        """Seed state, read the log once, evaluate days, build the widget (not shown)."""
+        from .widget import PlantWidget
+
+        s = self.state
+        if s.plant is None:
+            s.plant = self.cfg.plant
+        self._today = self.clock().date()
+        self.reader = EventLogReader(resolve_events_path(self.cfg), s.log)
+        self._count([c for c in self._commits(self.reader.poll())])
+        self.state.log = self.reader.cursor
+        self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
+        s = self.state
+        wayland = QGuiApplication.platformName() == "wayland"
+        aot = s.ui.always_on_top if s.ui.always_on_top is not None else self.cfg.always_on_top
+        scale = s.ui.scale if s.ui.scale is not None else self.cfg.scale
+        w = PlantWidget(model.plant_view(s, self.cfg.plant), scale, aot, s.ui.all_spaces,
+                        wayland=wayland, solid_background=self.cfg.solid_background)
+        self.widget = w
+        w.moved.connect(self.on_moved)
+        w.scale_chosen.connect(self.on_scale)
+        w.always_on_top_toggled.connect(self.on_always_on_top)
+        w.all_spaces_toggled.connect(self.on_all_spaces)
+        w.plant_chosen.connect(self.on_plant_chosen)
+        w.replant_confirmed.connect(self.on_replant)
+        w.open_config_requested.connect(self.open_config)
+        w.quit_requested.connect(self.quit)
+        w.restore_position(s.ui.positions)
+        self.refresh()
+        self.save()
+
+    def start_sources(self, poll_ms: int = 2000) -> None:
+        """Start the file watcher, the git scan timer and the 1 Hz day timer."""
+        if self.reader is not None:
+            self.watcher = EventLogWatcher(self.reader, poll_ms, self)
+            self.watcher.events_ready.connect(self.on_events)
+            self.watcher.start()
+        if expand_repos(self.cfg):
+            self._scan_timer = QTimer(self)
+            self._scan_timer.setInterval(SCAN_INTERVAL_MS)
+            self._scan_timer.timeout.connect(self.start_scan)
+            self._scan_timer.start()
+            self.start_scan()
+        self._day_timer = QTimer(self)
+        self._day_timer.setInterval(1000)
+        self._day_timer.timeout.connect(self.on_tick)
+        self._day_timer.start()
+
+    def setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(self._icon(), self)
+        menu = QMenu()
+        menu.addAction("Show / Hide").triggered.connect(lambda _c=False: self.toggle_hidden())
+        menu.addAction("Quit").triggered.connect(lambda _c=False: self.quit())
+        self._tray_menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip(self.tooltip())
+        self.tray.show()
+
+    # -- state changes --
+    def _commits(self, events: List[Event]) -> List[CommitEvent]:
+        now = self.clock()
+        out = []
+        for ev in events:
+            c = to_commit(ev, now)
+            if c is not None:
+                out.append(c)
+        return out
+
+    def _count(self, commits: List[CommitEvent]) -> int:
+        n = 0
+        for c in commits:
+            self.state, counted = model.apply_commit(self.state, c)
+            n += 1 if counted else 0
+        return n
+
+    def on_events(self, events: List[Event]) -> None:
+        n = self._count(self._commits(events))
+        if self.reader is not None:
+            self.state.log = self.reader.cursor
+        self._after_change(n)
+
+    def on_scan(self, result: ScanResult) -> None:
+        n = self._count(result.commits)
+        self.state.last_scan_ts = result.finished_ts
+        self._scan_errors = list(result.errors[:1])
+        self._after_change(n)
+
+    def _after_change(self, counted: int) -> None:
+        self.refresh()
+        if counted and self.widget is not None:
+            self.widget.play_sway()
+        self.save()
+
+    def on_tick(self) -> None:
+        today = self.clock().date()
+        if today == self._today:
+            return
+        self._today = today
+        self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
+        self.refresh()
+        self.save()
+
+    def on_plant_chosen(self, name: str) -> None:
+        self.state = model.change_plant(self.state, name, self.clock().date())
+        self.refresh()
+        self.save()
+
+    def on_replant(self) -> None:
+        self.state = model.replant(self.state, self.clock().date())
+        self.refresh()
+        self.save()
+
+    def on_moved(self, key: str, x: int, y: int) -> None:
+        self.state.ui.positions[key] = [x, y]
+        self.refresh()
+        self.save()
+
+    def on_scale(self, factor: int) -> None:
+        self.state.ui.scale = factor
+        if self.widget is not None:
+            self.widget.set_scale(factor)
+        self.save()
+
+    def on_always_on_top(self, on: bool) -> None:
+        self.state.ui.always_on_top = on
+        if self.widget is not None:
+            self.widget.set_always_on_top(on)
+        self.save()
+
+    def on_all_spaces(self, on: bool) -> None:
+        self.state.ui.all_spaces = on
+        if self.widget is not None:
+            self.widget.set_all_spaces(on)
+        self.save()
+
+    # -- git scan --
+    def start_scan(self) -> None:
+        repos = expand_repos(self.cfg)
+        if not repos or (self._worker is not None and self._worker.isRunning()):
+            return
+        author = resolve_author(self.cfg.author_email)
+        self._no_author = author is None
+        if author is None:
+            self.refresh()
+            return
+        now = self.clock()
+        last = self.state.last_scan_ts
+        since = last - SCAN_OVERLAP_S if last is not None else first_since(now)
+        now_ts = int(now.timestamp())
+        self._worker = GitScanWorker(lambda: scan(repos, since, author, now_ts), self)
+        self._worker.finished_scan.connect(self.on_scan)
+        self._worker.start()
+
+    # -- view --
+    def hints(self) -> List[str]:
+        h = list(self.cfg_hints)
+        if self.state_hint:
+            h.append(self.state_hint)
+        h.extend(self._scan_errors)
+        if self._no_author:
+            h.append(NO_AUTHOR_HINT)
+        if self._save_error:
+            h.append("could not save state")
+        if QGuiApplication.platformName() == "wayland":
+            h.append("Wayland: always on top and position may not work")
+        return h
+
+    def tooltip(self) -> str:
+        no_sources = (self.reader is not None and not self.reader.exists
+                      and not expand_repos(self.cfg))
+        return model.tooltip_text(self.state, self._today, self.hints(), no_sources)
+
+    def _icon(self) -> QIcon:
+        view = model.plant_view(self.state, self.cfg.plant)
+        return QIcon(QPixmap.fromImage(render(view)).scaled(32, 32))
+
+    def refresh(self) -> None:
+        text = self.tooltip()
+        if self.widget is not None:
+            lean = self.widget.current_lean()
+            self.widget.set_view(model.plant_view(self.state, self.cfg.plant, lean))
+            self.widget.set_tooltip_text(text)
+        if self.tray is not None:
+            self.tray.setIcon(self._icon())
+            self.tray.setToolTip(text)
+
+    # -- window --
+    def show_widget(self) -> None:
+        if self.widget is not None and not self.state.ui.hidden:
+            self.widget.show()
+
+    def bring_to_front(self) -> None:
+        if self.widget is None:
+            return
+        self.state.ui.hidden = False
+        self.widget.show()
+        self.widget.raise_()
+        self.widget.activateWindow()
+        self.save()
+
+    def toggle_hidden(self) -> None:
+        if self.widget is None:
+            return
+        if self.state.ui.hidden or not self.widget.isVisible():
+            self.bring_to_front()
+        else:
+            self.state.ui.hidden = True
+            self.widget.hide()
+            self.save()
+
+    def open_config(self) -> None:
+        try:
+            path = ensure_config_file(self.config_file)
+        except OSError:
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def quit(self) -> None:
+        self.save()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def save(self) -> None:
+        try:
+            if self.reader is not None:
+                self.state.log = self.reader.cursor
+            save_state(self.state_file, self.state)
+            self._save_error = False
+        except OSError:
+            self._save_error = True
+
+
+def run() -> int:
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setQuitOnLastWindowClosed(False)
+    name = instance_name()
+    if try_notify_running(name):
+        return 0
+    single = SingleInstance(name)
+    single.listen()  # if this fails we still run; just no second-launch focus
+    cfg, hints = load_config(config_path())
+    state, state_hint = load_state(state_path())
+    ctrl = GardenController(cfg, hints, state, state_hint, state_path(), config_path())
+    ctrl.start()
+    single.show_requested.connect(ctrl.bring_to_front)
+    ctrl.start_sources()
+    ctrl.setup_tray()
+    ctrl.show_widget()
+    app.aboutToQuit.connect(ctrl.save)
+    return app.exec()

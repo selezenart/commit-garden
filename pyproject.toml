@@ -7,6 +7,7 @@ name = "commit-garden"
 version = "0.1.0"
 description = "A tiny pixel plant on your desktop that grows with your commits."
 requires-python = ">=3.9"
+readme = "README.md"
 license = { text = "MIT" }
 dependencies = [
     "PySide6",
