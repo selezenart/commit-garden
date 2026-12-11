@@ -1,6 +1,7 @@
 """The always-visible plant window (design 10)."""
 from __future__ import annotations
 
+import html
 import sys
 import time
 from typing import Dict, List, Optional, Tuple
@@ -13,12 +14,17 @@ from . import macos
 from .core import PLANTS, SCALES, PlantView
 from .render import render, scale_image
 
-SOLID_BG = QColor(26, 28, 46)
+SOLID_BG = QColor(0x2B, 0x22, 0x36)  # design 9.1 #2b2236
 SWAY_MS = 300
 SWAY_TICK_MS = 33
 MARGIN = 24
 
 Avail = Tuple[int, int, int, int]  # x, y, w, h
+
+
+def is_wayland() -> bool:
+    """True on any Qt wayland platform plugin (wayland, wayland-egl, ...)."""
+    return QGuiApplication.platformName().startswith("wayland")
 
 
 def screen_key(name: str, x: int, y: int, w: int, h: int) -> str:
@@ -131,19 +137,22 @@ class PlantWidget(QWidget):
         if visible:
             self.show()
             self.move(pos)
+            if self._all_spaces:  # the native window was recreated: apply again
+                macos.set_all_spaces(self.winId, True)
 
     def set_all_spaces(self, on: bool) -> None:
         self._all_spaces = on
         if self.isVisible():
-            macos.set_all_spaces(int(self.winId()), on)
+            macos.set_all_spaces(self.winId, on)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
         if self._all_spaces:
-            macos.set_all_spaces(int(self.winId()), True)
+            macos.set_all_spaces(self.winId, True)
 
     def set_tooltip_text(self, text: str) -> None:
-        self.setToolTip(text)
+        # plain text shown through escaped HTML: commit messages are external input
+        self.setToolTip("<p style='white-space:pre'>%s</p>" % html.escape(text, quote=False))
 
     def current_lean(self) -> int:
         s = self.screen()
@@ -233,7 +242,9 @@ class PlantWidget(QWidget):
 
     # --- menu ---------------------------------------------------------
     def contextMenuEvent(self, e) -> None:
-        self.build_menu().exec(e.globalPos())
+        m = self.build_menu()
+        m.exec(e.globalPos())
+        m.deleteLater()
 
     def build_menu(self) -> QMenu:
         m = QMenu(self)

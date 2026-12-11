@@ -5,7 +5,7 @@ import argparse
 import getpass
 import hashlib
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -23,10 +23,12 @@ from .sources.events import Event, EventLogReader, to_commit
 from .sources.gitscan import (ScanResult, first_since, resolve_author, scan)
 from .sources.qt_adapters import EventLogWatcher, GitScanWorker
 from .state import load_state, save_state
+from .widget import is_wayland
 
 SCAN_INTERVAL_MS = 600_000
 SCAN_OVERLAP_S = 120
 NO_AUTHOR_HINT = "set author_email in config"
+SCAN_WAIT_MS = 20_000  # bound for waiting on a running scan at quit
 
 
 # --- CLI ---------------------------------------------------------------
@@ -78,16 +80,20 @@ def instance_name() -> str:
 def try_notify_running(name: str, timeout_ms: int = 500) -> bool:
     """True if another instance answered (and was asked to show itself)."""
     sock = QLocalSocket()
-    sock.connectToServer(name)
-    if not sock.waitForConnected(timeout_ms):
-        return False
-    sock.write(b"show\n")
-    sock.flush()
-    sock.waitForBytesWritten(timeout_ms)
-    sock.disconnectFromServer()
-    if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
-        sock.waitForDisconnected(timeout_ms)
-    return True
+    try:
+        sock.connectToServer(name)
+        if not sock.waitForConnected(timeout_ms):
+            return False
+        sock.write(b"show\n")
+        sock.flush()
+        sock.waitForBytesWritten(timeout_ms)
+        sock.disconnectFromServer()
+        if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            sock.waitForDisconnected(timeout_ms)
+        return True
+    finally:
+        sock.abort()  # the socket is Python-owned and freed right here, not at exit
+        del sock
 
 
 class SingleInstance(QObject):
@@ -98,11 +104,16 @@ class SingleInstance(QObject):
         self._name = name or instance_name()
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_connection)
-        self._clients = []  # type: list
+        self.other_running = False
 
     def listen(self) -> bool:
+        """Listen on the name. False if it failed; `other_running` says a live instance owns it."""
+        self.other_running = False
         if self._server.listen(self._name):
             return True
+        if try_notify_running(self._name):  # a live owner: never delete its socket
+            self.other_running = True
+            return False
         QLocalServer.removeServer(self._name)  # stale socket from a crash
         return self._server.listen(self._name)
 
@@ -112,15 +123,17 @@ class SingleInstance(QObject):
     def _on_connection(self) -> None:
         while self._server.hasPendingConnections():
             sock = self._server.nextPendingConnection()
-            self._clients.append(sock)  # child of the server; freed with it
+            # One owner: Qt (child of the server). No Python list holds the socket; it is
+            # deleted by Qt itself via a native slot (no Python wrapper in the delete path).
             sock.readyRead.connect(self._on_ready)
+            sock.disconnected.connect(sock.deleteLater)
             if sock.bytesAvailable():
                 self._read(sock)
 
     def _on_ready(self) -> None:
-        for sock in list(self._clients):
-            if sock.bytesAvailable():
-                self._read(sock)
+        sock = self.sender()
+        if sock is not None and sock.bytesAvailable():
+            self._read(sock)
 
     def _read(self, sock) -> None:
         data = bytes(sock.readAll())
@@ -147,6 +160,8 @@ class GardenController(QObject):
         self.watcher = None  # type: Optional[EventLogWatcher]
         self._worker = None  # type: Optional[GitScanWorker]
         self._scan_timer = None  # type: Optional[QTimer]
+        self._tray_menu = None  # type: Optional[QMenu]
+        self._eval_pending = False
         self._day_timer = None  # type: Optional[QTimer]
         self._scan_errors = []  # type: List[str]
         self._no_author = False
@@ -165,9 +180,13 @@ class GardenController(QObject):
         self.reader = EventLogReader(resolve_events_path(self.cfg), s.log)
         self._count([c for c in self._commits(self.reader.poll())])
         self.state.log = self.reader.cursor
-        self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
+        if expand_repos(self.cfg) and self.state.last_day_evaluated is not None \
+                and self.state.last_day_evaluated < self._today - timedelta(days=1):
+            self._eval_pending = True  # design 6: git commits of the gap days first
+        else:
+            self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
         s = self.state
-        wayland = QGuiApplication.platformName() == "wayland"
+        wayland = is_wayland()
         aot = s.ui.always_on_top if s.ui.always_on_top is not None else self.cfg.always_on_top
         scale = s.ui.scale if s.ui.scale is not None else self.cfg.scale
         w = PlantWidget(model.plant_view(s, self.cfg.plant), scale, aot, s.ui.all_spaces,
@@ -239,9 +258,15 @@ class GardenController(QObject):
 
     def on_scan(self, result: ScanResult) -> None:
         n = self._count(result.commits)
+        self._evaluate_pending()
         self.state.last_scan_ts = result.finished_ts
         self._scan_errors = list(result.errors[:1])
         self._after_change(n)
+
+    def _evaluate_pending(self) -> None:
+        if self._eval_pending:
+            self._eval_pending = False
+            self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
 
     def _after_change(self, counted: int) -> None:
         self.refresh()
@@ -254,6 +279,11 @@ class GardenController(QObject):
         if today == self._today:
             return
         self._today = today
+        if self.watcher is not None:  # read what was logged just before midnight first
+            self.watcher.poll_now()
+        elif self.reader is not None:
+            self.on_events(self.reader.poll())
+        self._eval_pending = False
         self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
         self.refresh()
         self.save()
@@ -299,15 +329,36 @@ class GardenController(QObject):
         author = resolve_author(self.cfg.author_email)
         self._no_author = author is None
         if author is None:
+            self._evaluate_pending()
             self.refresh()
             return
         now = self.clock()
         last = self.state.last_scan_ts
         since = last - SCAN_OVERLAP_S if last is not None else first_since(now)
         now_ts = int(now.timestamp())
-        self._worker = GitScanWorker(lambda: scan(repos, since, author, now_ts), self)
-        self._worker.finished_scan.connect(self.on_scan)
-        self._worker.start()
+        worker = GitScanWorker(lambda: scan(repos, since, author, now_ts), self)
+        worker.finished_scan.connect(self.on_scan)
+        worker.finished.connect(self._on_worker_finished)  # bound method: runs on the GUI thread
+        self._worker = worker
+        worker.start()
+
+    def _on_worker_finished(self) -> None:
+        w = self.sender()
+        if w is self._worker:
+            self._worker = None
+        if w is not None:
+            w.deleteLater()
+
+    def stop_scan(self) -> None:
+        """Stop the scan timer and wait (bounded) for a running scan; safe to call twice."""
+        if self._scan_timer is not None:
+            self._scan_timer.stop()
+        w = self._worker
+        if w is not None and w.isRunning():
+            w.quit()
+            if not w.wait(SCAN_WAIT_MS):
+                w.terminate()  # last resort: a QThread must not be destroyed while running
+                w.wait(2000)
 
     # -- view --
     def hints(self) -> List[str]:
@@ -319,7 +370,7 @@ class GardenController(QObject):
             h.append(NO_AUTHOR_HINT)
         if self._save_error:
             h.append("could not save state")
-        if QGuiApplication.platformName() == "wayland":
+        if is_wayland():
             h.append("Wayland: always on top and position may not work")
         return h
 
@@ -374,6 +425,7 @@ class GardenController(QObject):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def quit(self) -> None:
+        self.stop_scan()
         self.save()
         app = QApplication.instance()
         if app is not None:
@@ -396,7 +448,11 @@ def run() -> int:
     if try_notify_running(name):
         return 0
     single = SingleInstance(name)
-    single.listen()  # if this fails we still run; just no second-launch focus
+    if not single.listen():
+        if single.other_running:
+            return 0
+        print("commit-garden: could not set up the single-instance socket; not starting")
+        return 1
     cfg, hints = load_config(config_path())
     state, state_hint = load_state(state_path())
     ctrl = GardenController(cfg, hints, state, state_hint, state_path(), config_path())
@@ -405,5 +461,6 @@ def run() -> int:
     ctrl.start_sources()
     ctrl.setup_tray()
     ctrl.show_widget()
+    app.aboutToQuit.connect(ctrl.stop_scan)
     app.aboutToQuit.connect(ctrl.save)
     return app.exec()

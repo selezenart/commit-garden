@@ -289,7 +289,7 @@ def test_start_scan_runs_worker(make, qapp, monkeypatch, tmp_path):
     assert spin(qapp, lambda: ctrl.state.commits == 1)
     assert seen["author"] == "me@x"
     assert seen["since"] == int(datetime(2026, 12, 11).timestamp())
-    ctrl._worker.wait(2000)
+    assert spin(qapp, lambda: ctrl._worker is None)
 
 
 def test_toggle_hidden_and_front(make):
