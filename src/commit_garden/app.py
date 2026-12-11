@@ -131,6 +131,8 @@ class SingleInstance(QObject):
             sock.disconnected.connect(sock.deleteLater)
             if sock.bytesAvailable():
                 self._read(sock)
+            if sock.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+                sock.deleteLater()  # already gone before `disconnected` could be connected
 
     def _on_ready(self) -> None:
         sock = self.sender()
@@ -288,8 +290,10 @@ class GardenController(QObject):
             self.watcher.poll_now()
         elif self.reader is not None:
             self.on_events(self.reader.poll())
-        self._eval_pending = False
-        self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
+        scanning = self._worker is not None and self._worker.isRunning()
+        if not (self._eval_pending and scanning):  # else on_scan evaluates up to the new day
+            self._eval_pending = False
+            self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
         self.refresh()
         self.save()
 

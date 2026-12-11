@@ -28,9 +28,11 @@ def set_all_spaces(win_id, on: bool) -> bool:
     if sys.platform != "darwin":
         return False
     try:
+        if not _native_view_ok():  # first: reading winId would force a native window
+            return False
         raw = win_id() if callable(win_id) else win_id
         view_ptr = int(raw)
-        if view_ptr <= 0 or not _native_view_ok():
+        if view_ptr <= 0:
             return False
 
         import ctypes
