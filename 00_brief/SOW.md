@@ -1,5 +1,7 @@
 # Statement of Work: commit-garden
 
+> **Rev. 2.3 (2026-12-11)** the shared event log section below is synced word for word with prompt-goblin's SOW §6 rev. 2.3 (task T25): file permissions and the NFS caveat, lock-protected trim, readers track `(inode, offset)` and de-duplicate, `command.name`/`branch`/`message`/`errors` rules, and the `garden` row (`stage`, `health`, `change`, `x`, `y`, `screen`) that commit-garden v1.1 writes.
+
 A small pixel plant in a pot that sits on your desktop. Every commit grows a leaf, every fifth opens a flower, and days without commits make it droop and slowly turn brown. A commit perks it back up.
 
 Part of the "useless friends" set (prompt-goblin, commit-garden, campfire). Each is a separate repo and works on its own. commit-garden **reads** the shared event log that prompt-goblin writes. Without the goblin, it reads `git log` from repos you list.
@@ -71,6 +73,7 @@ Optional fun:
 This section is identical in all three SOWs. Change it in all three at once.
 
 - **Path:** `$USELESS_FRIENDS_EVENTS` if set, else `${XDG_DATA_HOME:-~/.local/share}/useless-friends/events.jsonl`.
+- **Permissions:** writers create the folder with mode `0700` and the file with `0600` (commit messages and repo names are private on shared machines).
 - **Format:** JSON Lines, UTF-8, one event per line:
 
 ```json
@@ -79,18 +82,20 @@ This section is identical in all three SOWs. Change it in all three at once.
 
 | event | data | Writer |
 | --- | --- | --- |
-| `commit` | `repo`, `branch`, `hash` (short), `message` | prompt-goblin |
-| `command` | `name` (first word only), `exit_code`, `duration_ms` | prompt-goblin |
+| `commit` | `repo`, `branch` (`"HEAD"` when detached), `hash` (short, as `git log --format=%h`), `message` (subject line; `null` when `log_commit_messages = false`) | prompt-goblin |
+| `command` | `name` (first word only; `null` when the shell did not recognise it as a command, which includes every exit 127), `exit_code`, `duration_ms` | prompt-goblin |
 | `mood` | `mood` | prompt-goblin (only when it changes) |
-| `norminette` | `ok` (bool), `errors` (int or null) | prompt-goblin |
-| `garden` | `stage`, `health` (0..1) | commit-garden (optional, v1.1) |
+| `norminette` | `ok` (bool), `errors` (int or null; always null in prompt-goblin v1) | prompt-goblin |
+| `garden` | `stage` (int), `health` (0..1), `change` (`"grow"` \| `"wilt"` \| `"replant"`), `x`, `y` (int or null: widget centre on the desktop), `screen` (str or null) | commit-garden (v1.1) |
 
-- **Writing:** open with `O_APPEND` and write each line in **one** `write()` of under 4 KB, so concurrent writers stay atomic.
-- **Size:** writers trim the file to the last 2,000 lines once it passes 1 MB.
-- **Reading:** skip malformed lines, unknown events and unknown fields, and ignore `v` greater than supported.
-- **Clock:** `ts` is local time with offset (ISO 8601).
-
-v1.1: commit-garden appends a `garden` event when its stage or health bucket changes, so the goblin can show a tiny plant in the prompt.
+- **Writing:** open with `O_APPEND` and write each line in **one** `write()` of under 4 KB, so appends from parallel shells stay whole on local filesystems. Writers truncate `message` so the line fits. Create the folder if it's missing. Appends take no lock.
+- **NFS caveat:** `O_APPEND` is not atomic on NFS (common for 42 home folders), so lines may rarely interleave there. Readers must already skip malformed lines; no further guarantee.
+- **Size / trim:** when the file passes 1 MB, a writer takes an exclusive `flock` on `events.jsonl.lock` (non-blocking; if it is busy, skip the trim), **re-checks the size under the lock**, copies the last 2,000 lines to a temp file in the same folder, and `os.replace`s it over the log. Lines appended to the old file during the copy may be lost; that is accepted.
+- **Reading:**
+  - Readers must skip malformed lines, unknown events and unknown fields, and ignore lines whose `v` is greater than they support.
+  - Readers that follow the file keep `(inode, offset)`. If the inode changes or the size drops below the offset, the file was trimmed: re-read from the start and de-duplicate by `(ts, source, event, data)`.
+  - **The log is a stream, not storage.** `command` events can fill 2,000 lines in about a day, so readers must keep whatever history they need (commit-garden: its own garden state) and must not expect old events to still be there.
+- **Clock:** `ts` is local time with offset, ISO 8601, seconds precision (`datetime.now().astimezone().isoformat(timespec="seconds")`).
 
 ## 7. Configuration and state
 
