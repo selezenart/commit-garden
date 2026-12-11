@@ -1,0 +1,37 @@
+# Test report - build round 1
+
+Verdict: **PASS** (automated). Full suite: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` -> 258 passed, 1 xfailed (3 runs, stable). New file: `tests/test_acceptance.py` (22 tests + 1 xfail). No production code changed.
+
+## Acceptance criteria
+
+| # | Criterion | Tests | Result |
+|---|---|---|---|
+| 1 | frameless, on top, entry point | test_acceptance::test_ac1_* (flags, translucent, visible, `commit-garden` script); throwaway venv `pip install .` + `commit-garden doctor` exit 0 | PASS (pipx itself not run, equivalent pip install) |
+| 2 | goblin commit grows leaf < 2 s | test_ac2_goblin_commit_counted_within_2s_with_default_poll (real controller + watcher, default 2 s poll, goblin-format line, sway + state saved), test_ac2_partial_line_waits_for_newline; test_events, test_qt_adapters | PASS |
+| 3 | git scan counts once, never twice | test_ac3_git_scan_counts_once_and_never_twice (real git repo, overlap rescan, goblin short hash of same commit), test_ac3_goblin_first_then_git_full_hash_not_double; test_gitscan | PASS |
+| 4 | closed 3 days -> right wilt | test_ac4_closed_three_days_wilt_after_real_restart (state file, restart Dec 8 -> Dec 12 = 0.75), test_ac4_commit_on_gap_day_prevents_wilt_for_that_day; test_model | PASS |
+| 5 | drag/size/top/hide, position survives restart | test_ac5_position_scale_top_hidden_survive_restart (saved, reloaded, new controller restores x/y, size, flags, hidden), test_ac5_menu_offers_*; test_widget | PASS (real drag/Spaces: manual M1) |
+| 6 | broken/missing files still start with hint | test_ac6_everything_broken_*, _missing_everything_*, _events_path_is_a_directory, _state_dir_unwritable | PASS |
+| 7 | README GIF + macOS/Linux/Windows+WSL | test_ac7_readme_sections; test_ac7_gif_file_exists | PARTIAL: README ok; `docs/garden.gif` not recorded yet (xfail, owner action, TODO in README line 6) |
+| Add. | 4 species, menu + config `plant` | test_addendum_species_in_menu_config_and_all_render, _config_plant_parses_*, _each_species_has_goldens; test_render, test_species | PASS |
+| Add. | species change = confirm + reset, seen kept | test_addendum_species_change_asks_confirm_then_resets_keeps_seen, _declined_confirm_changes_nothing; test_model, test_app | PASS |
+
+## Python 3.9 check
+- `ast.parse(feature_version=(3,9))` on every src file: ok (also asserted in test_no_python_310_syntax_or_stdlib).
+- Grep for match, zip(strict=), `X | Y` annotations, slots=/kw_only=, TypeAlias, ParamSpec: none. Every module except the three empty `__init__` has `from __future__ import annotations`. `tomllib` is guarded by `sys.version_info >= (3, 11)` with `tomli` fallback (declared in pyproject).
+- Runtime import under /usr/bin/python3 (3.9.6) of core/model/state/events: could not complete beyond config.py because `tomli` is not installed there (expected). PySide6 not installed under 3.9, so a real 3.9 run is manual (M5).
+
+## Install check
+Throwaway venv (python3.12) under a scratch dir, `pip install .` from a copy of the repo: ok. `commit-garden doctor` with env pointed into scratch: exit 0, prints version, Qt, platform, events (not found), config ok, state, git, author.
+
+## Observation (not a failure)
+- After a failed state save at startup, the "could not save state" hint shows only from the next refresh (start() refreshes before save()). Cosmetic.
+
+## Manual items (need a person, real desktop, Linux, Windows)
+- M1 macOS: run `commit-garden`; drag the plant, quit, relaunch: same position. Right-click -> Size 2x..6x, Always on top off/on (open a window over it), "Show on all desktops" on, switch Space (Ctrl+Right): plant follows. Tray/menu bar icon: Show/Hide hides and shows it.
+- M2 macOS, real goblin: `pipx install .`; in a terminal with prompt-goblin installed, `git commit --allow-empty -m t` in a repo; stopwatch: leaf and sway within 2 s.
+- M3 42 Linux, X11 and Wayland: `pip install --user .`, `commit-garden doctor`, `commit-garden`; check transparency (no black box; else `solid_background = true`), always-on-top (X11 only; Wayland shows the hint), position restore on X11, `--install-autostart` then re-login.
+- M4 Windows + WSL: install on Windows, set `events_path = '\\wsl$\<Distro>\home\<user>\.local\share\useless-friends\events.jsonl'` (as printed by `commit-garden doctor`), commit inside WSL, verify count within about 2 s (poll fallback), `--install-autostart` creates the Startup .bat.
+- M5 Python 3.9: `python3.9 -m venv v && v/bin/pip install . && v/bin/commit-garden doctor`.
+- M6 README GIF: record `docs/garden.gif` (owner action).
+- M7 Compare `02_build/output/preview-sprout.png` with demo-reference.png (owner glance, per T03).

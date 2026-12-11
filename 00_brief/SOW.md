@@ -101,7 +101,7 @@ scale = 4
 always_on_top = true
 events_path = ""              # empty = default path from the contract
 # Windows + WSL example:
-# events_path = '\\wsl$\Ubuntu\home\<user>\.local\share\useless-friends\events.jsonl'
+# events_path = '\\wsl$\Ubuntu\home\<you>\.local\share\useless-friends\events.jsonl'
 repos = ["~/code/libft", "~/code/get_next_line"]
 author_email = ""             # empty = git config user.email
 wilt_per_day = 0.25
