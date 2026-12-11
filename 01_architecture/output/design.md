@@ -407,7 +407,7 @@ BROWN_DARK; SPINE and SUN_SEED stay). Pot, soil, BASE never change.
   with `y = 39 - k_i`, `sx = sx(k_i)`; colours `lerp(LEAF, BROWN, wilt)` / `lerp(LEAF_DARK, BROWN_DARK, wilt)`.
 - Flowers: `f = flower_count(commits)`, drawn only if wilt <= 0.75. Plus shape: centre C (CENTER lerp),
   4 petals N/E/S/W (PETAL lerp). Flower 0 centre at `(sx(h-1), 39 - h)` (one row above the stem tip,
-  petal S overlaps the tip). Flowers 1..4 at the tips of leaves `[9, 7, 5, 3][j-1]` (exist whenever
+  petal S overlaps the tip). Flowers 1..4 at the tips of leaves `[8, 5, 10, 3][j-1]` (alternating right, left, right, left) (exist whenever
   `f > j`): centre = tip pixel moved one more step outward `(tip_x + d, tip_y - 1)`.
 - Fallen petals (wilt > 0.75 and f > 0): `count = min(2 * f, 5)` pixels from the fixed list
   `[(14,47), (30,47), (33,47), (12,47), (16,46)]` (first two = demo), colour `lerp(PETAL, BROWN, wilt)`.
