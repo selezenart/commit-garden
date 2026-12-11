@@ -1,32 +1,33 @@
-# Review - round 4 (F01, third fix pass)
+# Review - v1.1 round 2 (T11 review fixes)
 
 Verdict: **APPROVED**
 
-Scope: `git diff 55918bd 3499606` and the "Round 3" section of `02_build/output/F01.md`.
+Scope: `git diff HEAD~1 HEAD` (`40244c1`, branch `feature/v1.1-garden-events`), the tester's
+`tests/test_acceptance_v11.py` (`870656a`), and the "Review fix round" section of
+`02_build/output/T11.md`.
 
 Verified:
-- `QT_QPA_PLATFORM=offscreen python -X faulthandler -m pytest -q` (run once): 288 passed, 1 xfailed
-  (`docs/garden.gif`, owner action).
-- No new `Python-*.ips` (the newest is still `Python-2026-12-11-055909.ips`).
-- I started no Qt process on the real display.
-- The changed files parse with `feature_version=(3, 9)`.
+- `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` (run once, full suite including
+  `test_acceptance_v11.py`): 323 passed, 1 xfailed. I started no Qt process on the real display.
+- The changed and new files parse with `feature_version=(3, 9)`.
+- Privacy: `git grep` finds no new absolute home paths or emails. Both new commits use the noreply
+  author and committer.
 
-## Round-3 nits: status
+## Round-1 findings: status
 | # | Status | Note |
 |---|---|---|
-| 1 macos.py, `winId` before platform check | fixed | `_native_view_ok()` now runs before `win_id()`. The id check (`<= 0`) is still there. A test shows that the callable is not called on platforms other than cocoa. |
-| 2 app.py `on_tick`, pending evaluation at midnight | fixed | While the first scan runs, `_eval_pending` stays set and the tick skips `evaluate_days`. `on_scan` then evaluates up to the new `_today`. Only the first scan can be running while the flag is set, because `on_scan` clears it. If the scan is cancelled, the app is quitting and the next start repeats the evaluation. A test runs a blocked scan across midnight. |
-| 3 widget.py, double `set_all_spaces` | fixed | The explicit call is removed. `show()` -> `showEvent` applies it once to the new native window. The test asserts exactly one call. |
-| 4 app.py `_on_connection`, already-disconnected socket | fixed | The socket is read first, then `deleteLater()` if it is already `UnconnectedState`. If `disconnected` also fires, a second `deleteLater` on the same object is safe in Qt. The deletion is still deferred, and no Python ref is kept. A subprocess test leaves 0 `QLocalSocket` children. |
+| 1 blocker: the first scan writes grow events | fixed | `_startup_scan` starts True. `on_scan` counts with `emit=not _startup_scan` and then clears the flag. `GitScanWorker.run` always emits `finished_scan` (an exception becomes an empty result), so the flag is always cleared after the first scan. The only exception is a cancelled scan, which happens only when the app quits. With no repos, or with no author, no scan runs and the flag never matters. A test shows a quiet first scan followed by one `grow` (stage 3) for the next new commit. |
+| 2 should-fix: X11 scaling ignores the screen origin | fixed | `g.x() + round((x - g.x()) * ratio)`, and the same for y. A test uses a fake screen at (1920, 0) with ratio 2. |
+| 3 nit: midnight during the first scan | fixed | `on_tick` sets `_midnight_pending` when it defers to the running scan. `_evaluate_pending` then evaluates quietly up to `_startup_day` (the catch-up) and loudly up to `_today` (the days that ended while the app ran). That gives exactly one `wilt`, and only if those days raised wilt. If the second call raises nothing, no event is written, and the catch-up is never reported twice. Without a midnight, the old path is unchanged (`quiet=True`). There is a test for this. |
+| 4 nit: test environment and imports | fixed | The test now uses `monkeypatch.setenv`, and the unused local imports are gone. |
 
-Regressions: none found.
-- `T01.md` changed one note line (the LICENSE holder is now named). This is a notes file, not code. The name in
-  LICENSE was accepted in round 1.
+## New logic: checked for missed or double events
+- Grow: the first scan is quiet, and log events (`on_events`) are still loud. A commit that
+  appears in both the log and the git scan is counted once (`seen_hashes`), so it writes one
+  event or none, never two.
+- Wilt: the normal midnight path (`not (_eval_pending and scanning)`) is unchanged and loud. The
+  deferred path writes at most one event per `on_scan`.
+- Replant, drag, resize and hide paths are untouched by this diff.
 
 ## Findings
 None.
-
-## Counts
-- blocker: 0
-- should-fix: 0
-- nit: 0

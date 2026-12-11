@@ -76,6 +76,29 @@ def _screen_key_of(screen) -> str:
     return screen_key(screen.name(), g.x(), g.y(), g.width(), g.height())
 
 
+def widget_center(widget) -> Tuple[Optional[int], Optional[int], Optional[str]]:
+    """(x, y, screen name) of the widget centre in global desktop coordinates.
+
+    x and y are None on Wayland and while hidden. On X11 they are scaled by the screen's
+    devicePixelRatio (Qt scaling on); on macOS they stay Qt logical points.
+    """
+    try:
+        screen = widget.screen()
+        name = screen.name() if screen is not None else None
+        if getattr(widget, "_wayland", False) or not widget.isVisible():
+            return None, None, name or None
+        c = widget.frameGeometry().center()
+        x, y = c.x(), c.y()
+        if screen is not None and QGuiApplication.platformName().startswith("xcb"):
+            ratio = screen.devicePixelRatio()
+            g = screen.geometry()  # the screen origin is the same in logical and native pixels
+            x = g.x() + int(round((x - g.x()) * ratio))
+            y = g.y() + int(round((y - g.y()) * ratio))
+        return int(x), int(y), name or None
+    except Exception:
+        return None, None, None
+
+
 class PlantWidget(QWidget):
     moved = Signal(str, int, int)
     scale_chosen = Signal(int)

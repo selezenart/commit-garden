@@ -33,6 +33,7 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 - 02_build: T01-T09 built; fix round F01 (3 native crashes + review findings, 3 rounds) done.
 - 03_review: pass (round 4, owner approved an extra fix round for the nits).
 - 04_test: pass (`04_test/output/test-report.md`); manual checks M1-M7 there wait for the owner.
+- v1.1 (branch `feature/v1.1-garden-events`): T10 contract sync to rev. 2.3, T11 `garden` events. Review pass (round 2), tests pass, manual M8-M10 open. Waits for the owner to approve the push.
 
 ## Rules
 

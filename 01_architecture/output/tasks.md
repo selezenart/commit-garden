@@ -170,3 +170,20 @@ Two tasks never own the same file. Golden directories are split per species.
 ## Out of scope
 Milestone 5 (garden events, mood reactions, watering can). Creating/pushing the public GitHub repo
 (addendum 4): owner's action after review passes.
+
+---
+
+## v1.1 (owner-approved 2026-12-11, handed over from prompt-goblin T25 / T22b)
+
+### T10 - sync the event contract (prompt-goblin T25) - done
+- `00_brief/SOW.md` "Shared event log" section replaced word for word with prompt-goblin SOW §6 rev. 2.3, plus a rev. 2.3 note at the top.
+- Acceptance: from the prompt-goblin checkout, `.venv/bin/python -B _tools/integration_commit_garden.py` reports check 8 PASS.
+
+### T11 - commit-garden writes `garden` events (prompt-goblin T22b)
+- Goal: append one `garden` event to the shared log when the plant visibly changes, so the goblin can glance toward the widget.
+- Reference (read-only, never edit that repo): prompt-goblin `00_brief/SOW.md` §6 and `01_architecture/output/design-v1.1.md` §A.1. Our contract: `00_brief/SOW.md`, "Shared event log".
+- Owns: new `src/commit_garden/sources/writer.py` (pure writer: path rule, 0700 folder / 0600 file, O_APPEND, one `write()` per line under 4 KB, no trim, no-op on Windows, never raises), `src/commit_garden/app.py` (call sites only), `src/commit_garden/widget.py` (only a pure helper that returns centre x, y and screen name, or None on Wayland / hidden), new `tests/test_writer.py`, new `tests/test_garden_events.py`.
+- When (exactly one event each): a new commit counted -> `change: "grow"`; day evaluation raises wilt -> `"wilt"`; Replant -> `"replant"`; changing the species also resets the plant -> `"replant"` (orchestrator decision). Never on start-up, drag, resize, hide/show, or for a hash already seen. Several commits counted in one poll write one event per counted commit.
+- Fields: `stage = model.leaf_count(commits)`, `health = round(1 - wilt, 2)`, `x`, `y` = `frameGeometry().center()` in global coordinates (macOS: Qt logical points; X11: multiply by the screen's devicePixelRatio when Qt scaling is on), both null on Wayland and while hidden; `screen = QScreen.name()` or null. `source = "commit-garden"`, `v = 1`, `ts` local ISO 8601 with offset, seconds precision.
+- Our reader keeps ignoring `garden` (`KNOWN_EVENTS` stays `("commit", "mood")`).
+- Acceptance: `.venv/bin/python -m pytest -q` passes (offscreen by default). Tests: line format and JSON shape; each trigger writes exactly one line; start-up, drag, resize, hide/show and duplicate hashes write none; Wayland and hidden give x/y null; folder/file modes; Windows no-op; oversized line not written; reader ignores `garden`; the prompt-goblin integration script still passes all 8 checks.
