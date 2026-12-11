@@ -279,7 +279,7 @@ def test_start_scan_runs_worker(make, qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(appmod, "resolve_author", lambda email: "me@x")
     seen = {}
 
-    def fake_scan(repos, since, author, now_ts):
+    def fake_scan(repos, since, author, now_ts, cancel=None):
         seen.update(since=since, author=author)
         return ScanResult([CommitEvent(H1, NOW.date(), "m", "r", "git")], [], now_ts)
 

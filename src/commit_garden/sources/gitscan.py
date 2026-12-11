@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
+from types import SimpleNamespace
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -70,19 +73,55 @@ def first_since(now: datetime) -> int:
     return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
 
+class ScanCancelled(Exception):
+    """Raised by the git runner when the cancel event is set."""
+
+
+def run_cancellable(args, cancel: Optional[threading.Event] = None, timeout: float = 15.0, **_kw):
+    """Run git with Popen; poll so the child can be killed on cancel or timeout."""
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         encoding="utf-8", errors="replace", **_extra())
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise ScanCancelled()
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(args, timeout)
+            try:
+                out, err = p.communicate(timeout=0.1)
+                return SimpleNamespace(returncode=p.returncode, stdout=out, stderr=err)
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+
+
 def scan(repos: Sequence[Path], since_ts: int, author: str, now_ts: int,
-         run=subprocess.run, timeout: float = 15.0) -> ScanResult:
+         run=None, timeout: float = 15.0,
+         cancel: Optional[threading.Event] = None) -> ScanResult:
+    """Scan repos. `cancel` is checked between repos and while git runs (child killed)."""
     commits = []  # type: List[CommitEvent]
     errors = []  # type: List[str]
     for repo in repos:
+        if cancel is not None and cancel.is_set():
+            break
         repo = Path(repo)
         name = repo.name
         if not repo.is_dir():
             errors.append("%s: directory not found" % name)
             continue
         try:
-            p = run(git_log_args(repo, since_ts, author), capture_output=True, text=True,
-                    encoding="utf-8", errors="replace", timeout=timeout, check=False, **_extra())
+            if run is None:
+                p = run_cancellable(git_log_args(repo, since_ts, author), cancel, timeout)
+            else:
+                p = run(git_log_args(repo, since_ts, author), capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=timeout, check=False,
+                        **_extra())
+        except ScanCancelled:
+            break
         except FileNotFoundError:
             errors.append("%s: git not found" % name)
             continue
