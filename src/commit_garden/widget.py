@@ -91,7 +91,9 @@ def widget_center(widget) -> Tuple[Optional[int], Optional[int], Optional[str]]:
         x, y = c.x(), c.y()
         if screen is not None and QGuiApplication.platformName().startswith("xcb"):
             ratio = screen.devicePixelRatio()
-            x, y = int(round(x * ratio)), int(round(y * ratio))
+            g = screen.geometry()  # the screen origin is the same in logical and native pixels
+            x = g.x() + int(round((x - g.x()) * ratio))
+            y = g.y() + int(round((y - g.y()) * ratio))
         return int(x), int(y), name or None
     except Exception:
         return None, None, None

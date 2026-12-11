@@ -1,1 +1,1 @@
-pass
+fail: CHANGES NEEDED (v1.1 round 1) - 1 blocker (first git scan after start-up writes grow events, breaking "never on start-up"), 1 should-fix (X11 x/y scaling ignores the screen origin), 2 nits. See review.md.

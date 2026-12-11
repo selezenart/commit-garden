@@ -66,16 +66,13 @@ def test_several_commits_one_event_each_with_growing_stage(make, log):
     assert [e["data"]["stage"] for e in lines(log)] == [1, 2, 3]
 
 
-def test_startup_writes_nothing(make, log, tmp_path):
+def test_startup_writes_nothing(make, log, tmp_path, monkeypatch):
     # commits already in the log and gap days to evaluate: still silent at start-up
-    from commit_garden.sources.events import Event  # noqa: F401
-    from commit_garden.core import GardenState
     s = GardenState(last_day_evaluated=NOW.date() - timedelta(days=5))
     src = tmp_path / "src.jsonl"
     src.write_text(json.dumps({"v": 1, "ts": "2026-12-11T09:00:00+00:00", "source": "prompt-goblin",
                                "event": "commit", "data": {"hash": H[0], "message": "m", "repo": "r"}}) + "\n")
-    import os
-    os.environ["USELESS_FRIENDS_EVENTS"] = str(src)
+    monkeypatch.setenv("USELESS_FRIENDS_EVENTS", str(src))
     ctrl = make(state=s)
     assert ctrl.state.commits == 1 and ctrl.state.wilt > 0
     assert lines(src) == [json.loads(src.read_text().splitlines()[0])]  # nothing appended
@@ -225,3 +222,62 @@ def test_writer_uses_the_readers_path(make, tmp_path):
     assert [e["data"]["change"] for e in lines(custom)] == ["grow"]
     assert not (tmp_path / "events.jsonl").exists()
     assert str(ctrl.reader._path) == str(custom)
+
+
+def _scan_ctrl(make, tmp_path, **kw):
+    from commit_garden.config import Config
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    return make(cfg=Config(repos=[str(repo)]), **kw)
+
+
+def test_first_scan_quiet_later_scans_emit_grow(make, log, tmp_path):
+    from commit_garden.sources.gitscan import ScanResult
+    ctrl = _scan_ctrl(make, tmp_path)
+    from commit_garden.core import CommitEvent
+
+    def c(h):
+        return CommitEvent(hash=h, day=NOW.date(), message="m", repo="r", source="git")
+    ctrl.on_scan(ScanResult(commits=[c(H[0]), c(H[1])], errors=[], finished_ts=1))
+    assert ctrl.state.commits == 2 and not log.exists()
+    ctrl.on_scan(ScanResult(commits=[c(H[2])], errors=[], finished_ts=2))
+    assert [e["data"]["change"] for e in lines(log)] == ["grow"]
+    assert lines(log)[0]["data"]["stage"] == 3
+
+
+def test_midnight_during_first_scan_reported_after_scan(make, log, tmp_path):
+    from commit_garden.sources.gitscan import ScanResult
+    clock = Clock()
+    s = GardenState(last_day_evaluated=NOW.date() - timedelta(days=4))  # catch-up days at start
+    ctrl = _scan_ctrl(make, tmp_path, state=s, clock=clock)
+    assert ctrl._eval_pending
+
+    class Running:
+        def isRunning(self):
+            return True
+    ctrl._worker = Running()
+    clock.now = clock.now + timedelta(days=1)
+    ctrl.on_tick()
+    assert not log.exists()  # deferred while the scan runs
+    ctrl._worker = None
+    ctrl.on_scan(ScanResult(commits=[], errors=[], finished_ts=1))
+    assert [e["data"]["change"] for e in lines(log)] == ["wilt"]  # one event, not one per catch-up day
+
+
+def test_x11_scaling_keeps_screen_origin(make, monkeypatch):
+    from PySide6.QtCore import QRect
+
+    class FakeScreen:
+        def name(self): return "DP-2"
+        def devicePixelRatio(self): return 2.0
+        def geometry(self): return QRect(1920, 0, 1920, 1080)
+
+    ctrl = make()
+    ctrl.widget.show()
+    ctrl.widget.move(2000 - ctrl.widget.frameGeometry().width() // 2,
+                     500 - ctrl.widget.frameGeometry().height() // 2)
+    c = ctrl.widget.frameGeometry().center()
+    monkeypatch.setattr(ctrl.widget, "screen", lambda: FakeScreen())
+    monkeypatch.setattr(widgetmod.QGuiApplication, "platformName", staticmethod(lambda: "xcb"))
+    x, y, name = widgetmod.widget_center(ctrl.widget)
+    assert (x, y) == (1920 + (c.x() - 1920) * 2, c.y() * 2) and name == "DP-2"

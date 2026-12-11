@@ -167,6 +167,9 @@ class GardenController(QObject):
         self._scan_timer = None  # type: Optional[QTimer]
         self._tray_menu = None  # type: Optional[QMenu]
         self._eval_pending = False
+        self._startup_scan = True  # the first scan after start() is catch-up: no grow events
+        self._startup_day = clock().date()
+        self._midnight_pending = False  # a day boundary crossed while the first scan ran
         self._cancel = threading.Event()  # set once: the app is quitting
         self._day_timer = None  # type: Optional[QTimer]
         self._scan_errors = []  # type: List[str]
@@ -287,7 +290,8 @@ class GardenController(QObject):
     def on_scan(self, result: ScanResult) -> None:
         if self._cancel.is_set():  # cancelled scan: partial, do not advance last_scan_ts
             return
-        n = self._count(result.commits)
+        n = self._count(result.commits, emit=not self._startup_scan)
+        self._startup_scan = False
         self._evaluate_pending()
         self.state.last_scan_ts = result.finished_ts
         self._scan_errors = list(result.errors[:1])
@@ -296,7 +300,12 @@ class GardenController(QObject):
     def _evaluate_pending(self) -> None:
         if self._eval_pending:
             self._eval_pending = False
-            self._evaluate(self._today, quiet=True)  # only ever the start-up catch-up
+            if self._midnight_pending:
+                self._midnight_pending = False
+                self._evaluate(self._startup_day, quiet=True)  # start-up catch-up days
+                self._evaluate(self._today)  # days that ended while running: one wilt event
+            else:
+                self._evaluate(self._today, quiet=True)  # only the start-up catch-up
 
     def _after_change(self, counted: int) -> None:
         self.refresh()
@@ -314,7 +323,9 @@ class GardenController(QObject):
         elif self.reader is not None:
             self.on_events(self.reader.poll())
         scanning = self._worker is not None and self._worker.isRunning()
-        if not (self._eval_pending and scanning):  # else on_scan evaluates up to the new day
+        if self._eval_pending and scanning:  # on_scan evaluates up to the new day
+            self._midnight_pending = True
+        else:
             self._eval_pending = False
             self._evaluate(today)
         self.refresh()
