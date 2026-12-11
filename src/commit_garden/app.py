@@ -24,8 +24,9 @@ from .render import render
 from .sources.events import Event, EventLogReader, to_commit
 from .sources.gitscan import (ScanResult, first_since, resolve_author, scan)
 from .sources.qt_adapters import EventLogWatcher, GitScanWorker
+from .sources.writer import append_event
 from .state import load_state, save_state
-from .widget import is_wayland
+from .widget import is_wayland, widget_center
 
 SCAN_INTERVAL_MS = 600_000
 SCAN_OVERLAP_S = 120
@@ -183,14 +184,14 @@ class GardenController(QObject):
             s.plant = self.cfg.plant
         self._today = self.clock().date()
         self.reader = EventLogReader(resolve_events_path(self.cfg), s.log)
-        self._count([c for c in self._commits(self.reader.poll())])
+        self._count([c for c in self._commits(self.reader.poll())], emit=False)
         self.state.log = self.reader.cursor
         if expand_repos(self.cfg) and self.state.last_day_evaluated is not None \
                 and self.state.last_day_evaluated < self._today - timedelta(days=1):
             self._eval_pending = True  # design 6: git commits of the gap days first
         else:
             self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
-        s = self.state
+        s = self.state  # start-up never writes a garden event
         wayland = is_wayland()
         aot = s.ui.always_on_top if s.ui.always_on_top is not None else self.cfg.always_on_top
         scale = s.ui.scale if s.ui.scale is not None else self.cfg.scale
@@ -248,12 +249,34 @@ class GardenController(QObject):
                 out.append(c)
         return out
 
-    def _count(self, commits: List[CommitEvent]) -> int:
+    def _count(self, commits: List[CommitEvent], emit: bool = True) -> int:
         n = 0
         for c in commits:
             self.state, counted = model.apply_commit(self.state, c)
-            n += 1 if counted else 0
+            if counted:
+                n += 1
+                if emit:
+                    self._emit_garden("grow")  # one event per counted commit
         return n
+
+    def _emit_garden(self, change: str) -> None:
+        """Append one `garden` event (never raises)."""
+        try:
+            x, y, screen = widget_center(self.widget) if self.widget is not None else (None, None, None)
+            append_event("garden", {
+                "stage": model.leaf_count(self.state.commits),
+                "health": round(1 - self.state.wilt, 2),
+                "change": change, "x": x, "y": y, "screen": screen},
+                         path=resolve_events_path(self.cfg))
+        except Exception:
+            pass
+
+    def _evaluate(self, today, quiet: bool = False) -> None:
+        """Evaluate gap days; one `wilt` event if that raised wilt (never for start-up catch-up)."""
+        before = self.state.wilt
+        self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
+        if self.state.wilt > before and not quiet:
+            self._emit_garden("wilt")
 
     def on_events(self, events: List[Event]) -> None:
         n = self._count(self._commits(events))
@@ -273,7 +296,7 @@ class GardenController(QObject):
     def _evaluate_pending(self) -> None:
         if self._eval_pending:
             self._eval_pending = False
-            self.state = model.evaluate_days(self.state, self._today, self.cfg.wilt_per_day)
+            self._evaluate(self._today, quiet=True)  # only ever the start-up catch-up
 
     def _after_change(self, counted: int) -> None:
         self.refresh()
@@ -293,17 +316,21 @@ class GardenController(QObject):
         scanning = self._worker is not None and self._worker.isRunning()
         if not (self._eval_pending and scanning):  # else on_scan evaluates up to the new day
             self._eval_pending = False
-            self.state = model.evaluate_days(self.state, today, self.cfg.wilt_per_day)
+            self._evaluate(today)
         self.refresh()
         self.save()
 
     def on_plant_chosen(self, name: str) -> None:
+        before = self.state
         self.state = model.change_plant(self.state, name, self.clock().date())
+        if self.state is not before:
+            self._emit_garden("replant")  # a new species resets the plant
         self.refresh()
         self.save()
 
     def on_replant(self) -> None:
         self.state = model.replant(self.state, self.clock().date())
+        self._emit_garden("replant")
         self.refresh()
         self.save()
 
