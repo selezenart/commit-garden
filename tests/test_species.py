@@ -89,7 +89,7 @@ def test_sunflower_wilt_thresholds():
     img = r("sunflower", 25, 0.8)
     assert count(img, base.SUN_PETAL) == 0
     assert count(img, base.SUN_SEED) == 25  # seed disc stays
-    assert count(img, base.lerp_rgb(base.PETAL, base.BROWN, 0.8)) == 5
+    assert count(img, base.lerp_rgb(base.SUN_PETAL, base.BROWN, 0.8)) == 5
     nod = r("sunflower", 25, 0.51)
     assert top_row(nod) > top_row(r("sunflower", 25, 0.5))
 

@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .core import MAX_DAYS, MAX_SEEN, GardenState, LogCursor, UiState
+from .core import MAX_DAYS, MAX_SEEN, SCALES, GardenState, LogCursor, UiState
 
 VERSION = 1
 
@@ -96,7 +96,8 @@ def state_from_dict(d: Any) -> Tuple[GardenState, List[str]]:
                 if (isinstance(k, str) and isinstance(p, list) and len(p) == 2
                         and all(_int(x) is not None for x in p)):
                     u.positions[k] = [p[0], p[1]]
-        u.scale = _int(ui.get("scale"))
+        sc = _int(ui.get("scale"))
+        u.scale = sc if sc in SCALES else None
         aot = ui.get("always_on_top")
         u.always_on_top = aot if isinstance(aot, bool) else None
         u.all_spaces = ui.get("all_spaces") is True

@@ -6,7 +6,6 @@ from .base import (
     BROWN,
     LEAF,
     LEAF_DARK,
-    PETAL,
     STEM,
     SUN_PETAL,
     SUN_SEED,
@@ -64,7 +63,7 @@ def draw(c: Canvas, view: PlantView, sway_phase: float) -> None:
     if f == 0:
         return
     if wilt > 0.75:
-        draw_fallen_petals(c, min(2 * f, 5), lerp_rgb(PETAL, BROWN, wilt))
+        draw_fallen_petals(c, min(2 * f, 5), lerp_rgb(SUN_PETAL, BROWN, wilt))
     r = head_radius(f)
     cx, cy = sx(h - 1) + 1, 39 - h - r
     if wilt > 0.5:

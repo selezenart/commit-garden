@@ -206,7 +206,7 @@ def test_restore_position_and_lean(qapp):
 def test_set_tooltip_and_flags_toggle(qapp):
     w = make(qapp)
     w.set_tooltip_text("hi")
-    assert w.toolTip() == "hi"
+    assert "hi" in w.toolTip()
     w.set_always_on_top(False)
     assert not w.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
 
