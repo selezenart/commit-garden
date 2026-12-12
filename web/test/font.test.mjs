@@ -26,3 +26,10 @@ test("unknown char is a 3 px space", () => {
   assert.ok(m.bits.every((b) => b === 0));
   assert.equal(textMask("").w, 0);
 });
+
+test("i has a dot separated from the stem", () => {
+  const i = GLYPHS.i;
+  assert.match(i[0], /#/);
+  assert.match(i[1], /^\.+$/);
+  assert.match(i[2], /#/);
+});

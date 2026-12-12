@@ -4,7 +4,7 @@ Paste the fields below into the itch.io project form. Nothing here is personal d
 
 ## Title and URL
 
-- Title: Commit Garden
+- Title: commit-garden
 - Project URL slug: `commit-garden`
 
 ## One-line description

@@ -76,3 +76,34 @@ Verdict: PASS (CI result itself only after push; Python 3.9 not run).
 | T13 Python 3.9 | not available here | NOT RUN (manual / CI) |
 | T14 CI YAML | parses (ruby YAML; no actionlint); matrix 3 OS x 3.9/3.12/3.13; steps `pip install -e ".[dev]"`, `python -m pytest -q` match README Development section; QT_QPA_PLATFORM=offscreen; Linux Qt libs step | PASS |
 | T14 real run | needs a push to GitHub | MANUAL |
+
+## Browser toy (T15-T21, branch web/browser-toy, 2026-12-12)
+
+Verdict: PASS (real CI run after push; Firefox, Safari, phone and itch.io not run).
+
+| Criterion | Check | Result |
+|---|---|---|
+| JS unit tests | `node --test "web/test/*.test.mjs"` (Node 24.20) | PASS 42/42 |
+| Python | `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` | PASS 337 passed |
+| Fixtures fresh | `.venv/bin/python _tools/export_web_fixtures.py --check` | PASS (needs PySide6, so the venv python, not `python3 -I`) |
+| Zip deterministic | `python3 -I _tools/build_itch_zip.py` twice | PASS identical sha256 `6ef6eb95...`, 14 files, 15691 bytes; `git status` clean (no dist/ tracked) |
+| Served from subfolder | zip unzipped to a scratch folder, served as `/games/cg/index.html` on 127.0.0.1, headless Chrome via DevTools script (scratch, not committed) | PASS 29/29 checks |
+| Commit via Enter and via button | typed message + Enter -> "1 commit"; button -> "2 commits"; input cleared | PASS |
+| Commit perks up | after "A day passes" and after crispy, a commit raises health word and changes the canvas | PASS |
+| 20 commits -> flowers | status "20 commits", `flowerCount(20)` = 4, canvas differs from 2 commits | PASS |
+| A day passes x4 -> crispy | "crispy. please commit.", then commit -> "a little thirsty" | PASS |
+| Replant / species change dialogs | Replant opens dialog; Esc and Cancel keep the garden; plant change opens dialog, Esc reverts the select, OK resets to 0 commits and keeps the species after reload | PASS |
+| Reload keeps state | 20 commits identical status and canvas after reload | PASS |
+| Storage blocked | `localStorage` getter throws: footer says the browser does not let the page save, toy still works, no console errors | PASS |
+| 360 px | no horizontal scroll (scrollWidth 360), stage 320 css px x DPR 2 = 640 = 10 x 64 | PASS |
+| DPR 1.5 | 1000 px wide: canvas 768 = 12 x 64, css 512 | PASS |
+| Reduced motion | one distinct frame after a commit (no sway) | PASS |
+| Keyboard | Tab reaches msg, commit button, day, replant, plant, GitHub link; computed focus outline present | PASS |
+| Console errors / network | none in main flow or blocked-storage flow; 14 requests, all own files under `/games/cg/` | PASS |
+
+Notes: the first driver run had 3 failures that were test-script faults (Escape sent without a key code; "flowers" looked for text the UI does not show). Fixed in the script, no production change. Servers and Chrome were stopped.
+
+### Manual (owner)
+- M-W1: open the preview on desktop Firefox and Safari and on a phone (`python3 -m http.server -d web --bind 0.0.0.0 8000`, same Wi-Fi). Compare with `demo-reference.png`: crisp pixels, all buttons work, garden survives reload, Esc closes the dialog.
+- M-W2: create the itch.io draft with `web/ITCH.md`, upload `dist/commit-garden-web.zip` (build it first), check the embed (size, mobile, save across reload inside the iframe, GitHub link opens), then publish.
+- CI: after push, check the `web` job (Node 24) is green.

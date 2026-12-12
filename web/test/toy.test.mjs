@@ -105,3 +105,21 @@ test("works without storage", () => {
   assert.equal(toy.commit("x").counted, true);
   assert.equal(toy.status().line, "1 commit · thriving");
 });
+
+test("persisted follows later save failures and recovers", () => {
+  const m = new Map();
+  let fail = false;
+  const storage = {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { if (fail && k === "commit-garden.toy") throw new Error("quota"); m.set(k, String(v)); },
+    removeItem: (k) => m.delete(k),
+  };
+  const toy = createToy({ storage, now: () => new Date(2026, 11, 8, 12) });
+  assert.equal(toy.persisted(), true);
+  fail = true;
+  toy.commit("a");
+  assert.equal(toy.persisted(), false);
+  fail = false;
+  toy.commit("b");
+  assert.equal(toy.persisted(), true);
+});

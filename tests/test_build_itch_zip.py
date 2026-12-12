@@ -60,4 +60,16 @@ def test_repo_url_allowed(tmp_path):
 
 def test_cli_error_exit(tmp_path, capsys):
     web = _tree(tmp_path)
-    assert mod.main(["--out", str(tmp_path / "z.zip")]) in (0, 1)
+    (web / "js" / "main.js").write_text("// ok\nconst s = 'https://example.com';\n")
+    assert mod.main(["--web", str(web), "--out", str(tmp_path / "z.zip")]) == 1
+    err = capsys.readouterr().err
+    assert "js/main.js" in err and "line 2" in err
+
+
+@pytest.mark.parametrize("name", ["index.html", "style.css"])
+def test_missing_required_file(tmp_path, name):
+    web = _tree(tmp_path)
+    (web / name).unlink()
+    with pytest.raises(ValueError) as e:
+        mod.build_zip(web, tmp_path / "z.zip")
+    assert name in str(e.value)

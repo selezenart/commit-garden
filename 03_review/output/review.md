@@ -1,50 +1,54 @@
-# Review - release polish round 2 (fixes for round 1)
+# Review - browser toy round 1
 
-Verdict: **CHANGES NEEDED** (1 blocker, 0 should-fix, 0 nits)
+Verdict: **CHANGES NEEDED** (0 blockers, 4 should-fix, 5 nits)
 
-Scope: `git diff 27028a2 e9c4f92` (branch `polish/release-prep`), plus the fix-round sections of
-`02_build/output/T13.md` and `T14.md`. I ignored the uncommitted `web/` and `design-web.md` files
-(another task).
+Scope: `git diff e9c4f92 c05f7e1` (branch `web/browser-toy`), against `design-web.md` and T15-T21.
 
 ## What I checked
-- Offscreen pytest, run once (`QT_QPA_PLATFORM=offscreen`, home/XDG/events env pointed at scratch):
-  **325 passed, exit 0**. I started no Qt process on the real display.
-- Windows emulation: I can't run Windows here, so I added a scratch-only pytest plugin (not in the
-  repo) that replaces `commit_garden.app.append_event` with the Windows no-op (`return False`).
-  Then I ran the full suite with it. 15 tests failed. 13 of those are expected: they are skipped
-  on Windows by `@posix_writer` or the `test_acceptance_v11.py` module skip. The other 2 have no
-  mark (finding 1).
-- `pyproject.toml` loads with `license = "MIT"`, `license-files = ["LICENSE"]`, no License
-  classifier, and `setuptools>=77`. T13 built it in a fresh venv with no licence warnings.
-- No new home paths, names or emails in the diff. The commit has the noreply author and committer.
-
-## Round-1 findings: status
-| # | Round-1 finding | Status |
-|---|---|---|
-| 1 | should-fix: Windows skips too broad | partly fixed. The module marks are now per-test `@posix_writer` marks. `test_windows_noop`, `test_oversized_line_not_written`, `test_never_raises`, `test_windows_writes_nothing`, the geometry tests and the write-failure test now run on Windows. But two unmarked tests still need a real write (new finding 1). |
-| 2 | should-fix: deprecated licence metadata | fixed (`pyproject.toml:2,11-12`, classifier removed). |
-| 3 | nit: 3.14 classifier untested | fixed. `"3.14"` is in the matrix (`.github/workflows/ci.yml:20`). PySide6-Essentials 6.12.1 has 3.14 wheels (the local 3.14 venv uses them). |
-| 4 | nit: CI runs twice on PR branches | fixed (`push: branches: [main]` plus `pull_request`). |
-| 5 | nit: README says "only" dependency, then lists two | fixed (`README.md:18-21`). |
+- `node --test "web/test/*.test.mjs"`: 42 passed. Offscreen pytest, run once: 337 passed.
+- Port fidelity: the render fixtures reach every branch in `web/js/render/` except three that cannot
+  be reached (`cactus.js:67,70` with no arms at 10+ commits, `headRadius(0)`). An extra scratch sweep
+  of 21,384 Python renders (4 species, 0-31 and 99 commits, 9 wilts around the thresholds, 3 leans,
+  6 phases) matches the JS output with 0 differences. `model.js` matches `model.py` line by line.
+- XSS: messages reach the page only through `textContent`, `title` and `setAttribute`. An
+  `<img onerror>` message created no element in headless Chrome.
+- itch.io: no `window.confirm`, only relative paths; the real zip, unpacked in a subfolder and loaded in
+  an iframe, works. Two zip builds are byte-identical and hold the 14 runtime files only.
+- CI `web` job: correct command, Node 24, read-only permissions. Not yet seen running on GitHub.
+- Privacy: no names, emails or home paths in the diff (grep hits are the checker's own patterns);
+  commits use the handle and the noreply address.
+- Not checked: Safari, Firefox, a screen reader, a real phone, the real itch.io frame.
 
 ## Findings
 
-1. **blocker** - `tests/test_garden_events.py:60` and `tests/test_garden_events.py:99`: both
-   tests are unmarked, so Windows runs them, but both need the writer to write. That makes all 4
-   `windows-latest` jobs red.
-   - `test_duplicate_hash_writes_nothing` (60) asserts `len(lines(log)) == 1` after the first
-     commit. With the Windows no-op it gets `assert 0 == 1` (seen in the emulated run).
-   - `test_day_change_without_wilt_writes_nothing` (99) calls `log.unlink()` (line 103) on a log
-     the writer never created, which raises `FileNotFoundError` (seen in the emulated run).
-
-   Fix: put `@posix_writer` on `test_duplicate_hash_writes_nothing`, because it asserts a
-   written line. For `test_day_change_without_wilt_writes_nothing`, change line 103 to
-   `log.unlink(missing_ok=True)`. That works on Python 3.8+, and the test then checks the
-   "no wilt event" rule on Windows too. Another option is to mark it as well. Re-run with a
-   no-op writer, for example by monkeypatching `commit_garden.app.append_event` to
-   `lambda *a, **k: False`. The only failures left should be marked tests.
-
-## Not verifiable here
-- Real CI results (Linux, Windows, Python 3.9) come only after the push. The note from round 1
-  still applies: the git tests at `tests/test_acceptance.py:127` and `tests/test_gitscan.py:129`
-  give git a reduced env on Windows. Check the first Windows run.
+1. **should-fix** `web/style.css:19` - a long message without spaces makes the page scroll sideways on a
+   phone. `.detail` has no wrapping rule, and up to 60 characters are shown. Measured at 360 px with an
+   84-character URL as the message: scroll width 458, client width 360. This breaks design 9 ("360 px
+   without horizontal scroll"). Fix: add `overflow-wrap: anywhere` to `.detail`.
+2. **should-fix** `web/js/font.js:8` - the "i" is a solid 7-row bar with no dot, so the title reads
+   "CommIt garden" / "Commlt garden" (checked in a screenshot). Fix: leave row 1 empty:
+   `G("##", "..", "##", "##", "##", "##", "##", "..", "..")`. Add a test that "i" has an empty row
+   between dot and stem.
+3. **should-fix** `web/js/toy.js:24,27` - `save()` ignores the `false` from `saveToy`, and `persisted` is
+   set once at load by a 1-byte probe. If a later write fails (quota full, storage revoked), the footer
+   still says "Your garden is saved in this browser only." and progress is lost on reload. Confirmed by
+   making `setItem` throw after load. Fix: `let persisted`, set it from every `saveToy` result; test
+   with a storage whose `setItem` starts to throw after the probe, and recovers.
+4. **should-fix** `web/js/app.js:110` - the plant select acts on `change`. Where arrow keys change a
+   closed select directly (Chrome and Firefox on Windows/Linux), the first Down press opens the
+   reset dialog, and Cancel goes back to the old plant. A keyboard user cannot arrow from sprout to
+   sunflower without first accepting cactus (Alt+Down to open the list is the only way round). From
+   known browser behaviour, not reproduced on macOS. Fix: let the select only choose, and apply it with
+   a "Change plant" button next to it (then the dialog); do not reset the choice in `showStatus`
+   unless the plant really changed.
+5. **nit** `_tools/build_itch_zip.py:28` - a missing `index.html` or `style.css` is skipped silently, so
+   the tool exits 0 with a zip itch.io cannot play. Fix: raise `ValueError` for either and test it.
+6. **nit** `tests/test_build_itch_zip.py:61-63` - `test_cli_error_exit` proves nothing: it ignores its
+   own tree, runs on the real `web/` and accepts 0 or 1. Fix: give `main` a testable web directory (for
+   example `--web`), put a forbidden string in it, and assert exit 1 and the file and line on stderr.
+7. **nit** `web/style.css:26` - placeholder `#7d7390` on `#15111c` is 4.19:1, below the 4.5:1 AA minimum.
+   Fix: a lighter colour, for example `#8f85a3`. The input border (`#3b3049`, 1.35:1 on the page) is
+   also below 3:1 for controls, but that is the design's colour: the owner decides.
+8. **nit** `web/ITCH.md:7` - title is "Commit Garden"; the orchestrator decision Q2 in `design-web.md`
+   says "commit-garden". Fix: use the decided title.
+9. **nit** `_tools/export_web_fixtures.py:13` - unused import `replace`. Fix: remove it.

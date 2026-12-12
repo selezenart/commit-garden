@@ -1,1 +1,1 @@
-fail: CHANGES NEEDED - 1 blocker: test_garden_events.py:60 and :99 are unmarked but need a real write, so they fail on Windows CI (confirmed with a no-op writer emulation). Round-1 findings 2-5 fixed, 1 partly. See review.md.
+fail: CHANGES NEEDED - 0 blockers, 4 should-fix (long message overflows at 360 px, title "i" reads as "l", footer claims saved after a failed write, plant select opens the reset dialog on arrow keys), 5 nits. See review.md.

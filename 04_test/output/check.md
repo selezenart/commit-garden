@@ -1,3 +1,3 @@
 pass
 
-Polish round: GIF deterministic (83 frames), fresh py3.12 venv uses PySide6-Essentials, 325 passed, CI YAML parses and matches README. Not run: py3.9, real CI (after push).
+Python 337 passed, node 42/42, fixtures fresh, zip byte-identical twice, 29/29 headless-Chrome flows from a subfolder (no console errors, no external requests). Not run: Firefox/Safari/phone (M-W1), itch.io (M-W2), real CI.

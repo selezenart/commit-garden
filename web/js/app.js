@@ -18,7 +18,7 @@ export function start(doc = document, win = window) {
   const off = doc.createElement("canvas");
   off.width = SCENE_W; off.height = SCENE_H;
   const offCtx = off.getContext("2d");
-  let phase = 0, rafId = 0;
+  let phase = 0, rafId = 0, shownPlant = null;
 
   function paintStage() {
     const dpr = win.devicePixelRatio || 1;
@@ -58,7 +58,9 @@ export function start(doc = document, win = window) {
     $("detail").textContent = s.detail;
     stage.setAttribute("aria-label", s.line);
     stage.title = s.tooltip;
-    $("plant").value = toy.garden().plant || "sprout";
+    const current = toy.garden().plant || "sprout";
+    if (current !== shownPlant) { $("plant").value = current; shownPlant = current; }
+    $("plant-it").disabled = $("plant").value === current;
     $("saved-note").textContent = toy.persisted()
       ? "Your garden is saved in this browser only."
       : "This browser does not let the page save; the garden resets on reload.";
@@ -107,12 +109,18 @@ export function start(doc = document, win = window) {
       showStatus(toy.replant());
     } else showStatus(toy.status());
   });
-  $("plant").addEventListener("change", async (e) => {
-    const name = e.target.value;
+  $("plant").addEventListener("change", () => {
+    $("plant-it").disabled = $("plant").value === (toy.garden().plant || "sprout");
+  });
+  $("plant-it").addEventListener("click", async () => {
+    const name = $("plant").value;
     toy.refresh();
     if (await confirmDialog("Changing the plant resets your commit count.", "Change plant")) {
       showStatus(toy.changePlant(name));
-    } else showStatus(toy.status());
+    } else {
+      $("plant").value = toy.garden().plant || "sprout";
+      showStatus(toy.status());
+    }
   });
   doc.addEventListener("visibilitychange", () => {
     if (doc.visibilityState === "visible") showStatus(toy.refresh());

@@ -21,10 +21,10 @@ export function createToy({ storage = null, now = () => new Date(), makeHash = r
   const loaded = loadToy(storage);
   let garden = loaded.record.garden;
   let dayOffset = loaded.record.dayOffset;
-  const persisted = loaded.persisted;
+  let persisted = loaded.persisted;
 
   const today = () => addDays(localDate(now()), dayOffset);
-  const save = () => { saveToy(storage, { garden, dayOffset }); };
+  const save = () => { persisted = saveToy(storage, { garden, dayOffset }); };
   const status = () => {
     const g = garden, n = g.commits;
     const tip = tooltipText(g, today());
