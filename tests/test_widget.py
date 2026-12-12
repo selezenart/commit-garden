@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from commit_garden import macos, widget
 from commit_garden.core import PlantView
@@ -130,7 +130,7 @@ def test_menu_contents(qapp):
     top = _titles(m)
     for t in ("Plant", "Size", "Always on top", "Replant", "Open config", "Quit"):
         assert t in top
-    sub = {a.text(): a.menu() for a in m.actions() if a.menu()}
+    sub = _submenus(m)
     plants = sub["Plant"].actions()
     assert [a.text() for a in plants] == ["sprout", "cactus", "sunflower", "fern"]
     assert [a.text() for a in plants if a.isChecked()] == ["cactus"]
@@ -139,14 +139,20 @@ def test_menu_contents(qapp):
     assert [a.text() for a in sizes if a.isChecked()] == ["4x"]
 
 
+def _submenus(menu):
+    """Direct submenus by title. QAction.menu() is avoided: PySide6 6.10 returns a dead
+    wrapper for it, while the submenu itself is alive and a child of the menu."""
+    return {c.title(): c for c in menu.findChildren(QMenu, options=Qt.FindChildOption.FindDirectChildrenOnly)}
+
+
 def _find(menu, name):
     for a in menu.actions():
         if a.text() == name:
             return a
-        if a.menu():
-            r = _find(a.menu(), name)
-            if r:
-                return r
+    for sub in _submenus(menu).values():
+        r = _find(sub, name)
+        if r:
+            return r
     return None
 
 

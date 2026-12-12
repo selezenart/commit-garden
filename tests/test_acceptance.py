@@ -307,7 +307,9 @@ def test_addendum_species_in_menu_config_and_all_render(qapp, tmp_path):
     c = controller(tmp_path, cfg=Config(plant="fern"))
     try:
         assert c.state.plant == "fern"
-        pm = [a for a in c.widget.build_menu().actions() if a.text() == "Plant"][0].menu()
+        from PySide6.QtWidgets import QMenu
+        m = c.widget.build_menu()  # keep it: its submenus are its children
+        pm = [x for x in m.findChildren(QMenu) if x.title() == "Plant"][0]  # not QAction.menu(): dead wrapper in 6.10
         assert [a.text() for a in pm.actions()] == list(PLANTS)
     finally:
         stop(c)

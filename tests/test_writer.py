@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import stat
 import sys
@@ -26,9 +27,13 @@ def test_line_format_and_json_shape(tmp_path):
     raw = log.read_text(encoding="utf-8")
     assert raw.endswith("\n") and raw.count("\n") == 1
     obj = json.loads(raw)
-    assert obj == {"v": 1, "ts": "2026-12-11T10:02:00+01:00", "source": "commit-garden",
-                   "event": "garden", "data": DATA}
-    assert list(obj) == ["v", "ts", "source", "event", "data"]
+    ts = obj.pop("ts")
+    assert obj == {"v": 1, "source": "commit-garden", "event": "garden", "data": DATA}
+    # The writer renders local time with offset; which offset depends on the
+    # machine, so assert the format and that it is the same instant.
+    assert re.fullmatch(r"2026-12-1\d{1}T\d\d:\d\d:\d\d[+-]\d\d:\d\d", ts)
+    assert datetime.fromisoformat(ts) == now
+    assert list(json.loads(raw)) == ["v", "ts", "source", "event", "data"]
 
 
 @posix_writer

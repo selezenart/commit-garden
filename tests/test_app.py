@@ -20,6 +20,13 @@ from commit_garden.state import load_state
 NOW = datetime(2026, 12, 11, 12, 0, 0)
 H1 = "a" * 40
 
+CLIENT_CODE = ("import sys\n"
+          "from PySide6.QtCore import QCoreApplication\n"
+          "from commit_garden import app\n"
+          "qc = QCoreApplication([])\n"
+          "sys.exit(0 if app.try_notify_running(sys.argv[1], 3000) else 3)\n")
+
+
 
 def spin(app, cond, timeout=3.0):
     end = time.monotonic() + timeout
@@ -27,6 +34,22 @@ def spin(app, cond, timeout=3.0):
         app.processEvents()
         time.sleep(0.01)
     return cond()
+
+
+def notify_from_process(app, name):
+    """Run the client in its own process (as in real use) while this one serves the owner.
+
+    A thread would not do: PySide keeps the GIL during QLocalSocket waits, starving the owner.
+    """
+    import os
+    import subprocess
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+    p = subprocess.Popen([sys.executable, "-c", CLIENT_CODE, name], env=env)
+    spin(app, lambda: p.poll() is not None, 15)
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+    return p.returncode == 0
 
 
 def commit_event(h, day=NOW.date()):
@@ -89,7 +112,7 @@ def test_dispatch_autostart(monkeypatch, capsys):
     from pathlib import Path
     _fake(monkeypatch, "autostart", install=lambda: Path("/x/y"), uninstall=lambda: True)
     assert appmod.main(["--install-autostart"]) == 0
-    assert "/x/y" in capsys.readouterr().out
+    assert str(Path("/x/y")) in capsys.readouterr().out
     assert appmod.main(["--uninstall-autostart"]) == 0
     _fake(monkeypatch, "autostart", install=lambda: Path("/x"), uninstall=lambda: False)
     assert appmod.main(["--uninstall-autostart"]) == 1
@@ -108,15 +131,40 @@ def test_instance_name_per_user_and_dir(monkeypatch, tmp_path):
     assert appmod.instance_name() != a
 
 
-def test_single_instance_notify(qapp):
+def test_single_instance_notify(qapp, tmp_path):
     name = "cg-test-" + uuid.uuid4().hex
     assert appmod.try_notify_running(name, 100) is False
-    si = appmod.SingleInstance(name)
+    si = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert si.listen()
     fired = []
     si.show_requested.connect(lambda: fired.append(1))
-    assert appmod.try_notify_running(name) is True
-    assert spin(qapp, lambda: fired)
+    assert notify_from_process(qapp, name) is True  # acknowledged, so delivered
+    assert fired == [1]
+    si.close()
+
+
+def test_second_instance_loses_the_lock_even_if_listen_would_succeed(qapp, tmp_path):
+    name = "cg-test-" + uuid.uuid4().hex
+    a = appmod.SingleInstance(name, lock_dir=tmp_path)
+    b = appmod.SingleInstance(name, lock_dir=tmp_path)
+    assert a.listen()
+    assert b.listen() is False and b.other_running is True
+    assert a._server.isListening()
+    a.close()
+    assert b.listen() is True  # lock released on close
+    b.close()
+
+
+def test_stale_lock_of_dead_owner_is_taken_over(qapp, tmp_path):
+    import socket
+    import subprocess
+    name = "cg-test-" + uuid.uuid4().hex
+    # a lock file written by a process that is gone: pid + hostname + appname lines
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    (tmp_path / (name + ".lock")).write_text("%d\n%s\n%s\n" % (dead.pid, "python", socket.gethostname()))
+    si = appmod.SingleInstance(name, lock_dir=tmp_path)
+    assert si.listen() is True
     si.close()
 
 

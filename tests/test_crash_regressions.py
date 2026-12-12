@@ -27,10 +27,32 @@ NOW = datetime(2026, 12, 11, 12, 0, 0)
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 
 
+NOTIFY_PRELUDE = """
+import os, subprocess, sys, time
+CLIENT = (
+    "import sys\\n"
+    "from PySide6.QtCore import QCoreApplication\\n"
+    "from commit_garden import app\\n"
+    "qc = QCoreApplication([])\\n"
+    "sys.exit(0 if app.try_notify_running(sys.argv[1], 3000) else 3)\\n")
+
+
+def notify(app, name):
+    # own process: PySide keeps the GIL during QLocalSocket waits, so a thread would starve the owner
+    p = subprocess.Popen([sys.executable, "-c", CLIENT, name])
+    end = time.time() + 15
+    while p.poll() is None and time.time() < end:
+        app.processEvents(); time.sleep(0.002)
+    if p.poll() is None:
+        p.kill(); p.wait()
+    return p.returncode == 0
+"""
+
+
 def run_py(code, tmp_path, timeout=60):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=SRC,
                COMMIT_GARDEN_HOME=str(tmp_path / "h"), HOME=str(tmp_path))
-    return subprocess.run([sys.executable, "-X", "faulthandler", "-c", textwrap.dedent(code)],
+    return subprocess.run([sys.executable, "-X", "faulthandler", "-c", NOTIFY_PRELUDE + textwrap.dedent(code)],
                           env=env, cwd=str(tmp_path), capture_output=True, text=True, timeout=timeout)
 
 
@@ -111,11 +133,8 @@ def test_single_instance_connect_cycles_subprocess(tmp_path):
             got = []
             si.show_requested.connect(lambda: got.append(1))
             for _ in range(3):
-                assert a.try_notify_running(name)
-            end = time.time() + 2
-            while len(got) < 3 and time.time() < end:
-                app.processEvents()
-            assert got
+                assert notify(app, name)
+            assert len(got) == 3
             for _ in range(20):
                 app.processEvents(); time.sleep(0.003)
             gc.collect()
@@ -137,28 +156,19 @@ def test_second_listener_does_not_steal_live_socket(qapp):
     fired = []
     a.show_requested.connect(lambda: fired.append(1))
     b = appmod.SingleInstance(name)
-    # a's server answers only while the event loop runs: serve it from a helper timer
-    from PySide6.QtCore import QTimer
-    t = QTimer()
-    t.timeout.connect(qapp.processEvents)
-    t.start(5)
-    import threading
-    res = {}
-    th = threading.Thread(target=lambda: res.update(ok=appmod.try_notify_running(name, 1500)))
-    th.start()
-    assert spin(qapp, lambda: "ok" in res, 4)
-    th.join()
-    t.stop()
-    assert res["ok"] is True  # a is alive and reachable
+    assert b.listen() is False and b.other_running is True
+    # a's server answers only while the event loop runs; the client is its own process
+    from test_app import notify_from_process
+    assert notify_from_process(qapp, name) is True  # a is alive and reachable
+    assert fired == [1]
     a.close()
 
 
-def test_listen_fails_when_live_owner(qapp, monkeypatch):
+def test_listen_fails_when_live_owner(qapp, tmp_path):
     name = "cg-test-" + uuid.uuid4().hex
-    a = appmod.SingleInstance(name)
+    a = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert a.listen()
-    b = appmod.SingleInstance(name)
-    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)
+    b = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert b.listen() is False and b.other_running is True
     # a's socket still exists and was not removed
     assert a._server.isListening()
@@ -427,7 +437,7 @@ def test_r3_disconnected_sockets_are_deleted_subprocess(tmp_path):
         si = a.SingleInstance(name)
         assert si.listen()
         for _ in range(5):
-            assert a.try_notify_running(name)  # connects, writes, disconnects: server never ran
+            assert notify(app, name)  # connects, writes, waits for the ack, disconnects
         end = time.time() + 2
         while time.time() < end:
             app.processEvents()
