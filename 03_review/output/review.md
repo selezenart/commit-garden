@@ -1,33 +1,20 @@
-# Review - CI fixes round 4 (F02)
+# Review - browser toy round 3 (fixes for round 2)
 
 Verdict: **APPROVED** (0 blockers, 0 should-fix, 0 nits)
 
-Scope: `git diff 56b7c06 6ed2bfc` (branch `fix/ci-platforms`) and the "Round 4" section of
-`02_build/output/F02.md`. I checked the round-3 finding and looked for regressions only.
+Scope: `git diff b994124 873fa2e` (branch `web/browser-toy`), the three round 2 findings and regressions only.
 
-## Round-3 finding: status
-| # | Finding | Status |
+| # | Round 2 finding | Result |
 |---|---|---|
-| 1 | should-fix: without a usable lock dir, a live owner that does not acknowledge loses its socket | fixed |
+| 1 | Focus lost after the plant dialog | Fixed: focus lands on the plant select after Cancel and after OK; Replant still returns focus to its button |
+| 2 | Disabled "Plant it" looks enabled | Fixed: transparent, dashed border, muted text, default cursor, no hover change |
+| 3 | "Plant it" wraps away from its select | Fixed: label, select and button wrap as one group |
 
-- Both ownership checks (`src/commit_garden/app.py:160` and `:200`) now use `owner_alive()`, where a
-  successful connect is enough. `try_notify_running()` still waits for the ack and is used only
-  for the "show" message.
-- My round-3 reproduction now refuses the second instance, as `origin/main` does. An old corrupt
-  lock file next to a busy owner is refused too.
-- The new test uses a real owner that never runs its loop, with nothing monkeypatched.
-- The message leaves out the lock file part when there is no lock path.
+## What I checked
+- `node --test "web/test/*.test.mjs"`: 44 passed. Pytest not rerun: no Python file changed (339 passed in round 2).
+- The built zip in a 360 px iframe from a subfolder, headless Chrome: no sideways scroll, and the
+  choose / cancel / confirm flow and the save-state footer still work. Screenshot at 800 px checked.
 
-## Regression checks
-- Offscreen pytest, full suite, once: **337 passed, exit 0**. Nothing ran on the real display.
-- 25 trials with 4 simultaneous launches gave exactly one owner every time, both with an old
-  corrupt lock file and with no lock file.
-- A stale socket from a dead owner is still replaced (existing test).
-- `owner_alive()` connects and leaves without sending anything. After 5 such connects to a busy
-  owner, no "show" was triggered, no sockets were left once the loop ran, and the owner was still
-  listening. The wait is at most 500 ms, and the client socket is aborted in `finally`.
-- Privacy: no local paths, names or emails in the diff; noreply author and committer.
-
-## Not verifiable here
-- Windows (lock, ack and pipe behaviour), Python 3.9, and inode reuse on Linux. Only the next CI
-  run can show these; check the Windows jobs first.
+## Not checked
+Safari, Firefox, Windows, a screen reader, a real phone, the real itch.io frame (owner checks M-W1 and
+M-W2), and the CI `web` job on GitHub.

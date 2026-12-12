@@ -1,5 +1,7 @@
 import json
 import os
+
+import pytest
 from datetime import date, datetime, timedelta, timezone
 
 from commit_garden.core import LogCursor
@@ -75,7 +77,8 @@ def test_rotation_new_inode(tmp_path):
     assert r.cursor.inode == os.stat(p).st_ino
 
 
-def test_same_inode_same_size_rewrite_is_detected(tmp_path):
+@pytest.mark.parametrize("mtime_step_ns", [5_000_000_000, 0])  # 0: coarse file times, as on Ubuntu 22.04
+def test_same_inode_same_size_rewrite_is_detected(tmp_path, mtime_step_ns):
     """Inode reuse (delete + recreate) simulated deterministically: rewrite in place."""
     p = tmp_path / "e.jsonl"
     p.write_text(line(data={"hash": "1111111"}))
@@ -85,7 +88,7 @@ def test_same_inode_same_size_rewrite_is_detected(tmp_path):
     st = os.stat(p)
     with open(p, "r+b") as f:  # same inode, same size, different bytes
         f.write(line(data={"hash": "2222222"}).encode())
-    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + mtime_step_ns))
     assert (os.stat(p).st_ino, os.stat(p).st_size) == (ino, size)
     got = r.poll()
     assert [e.data["hash"] for e in got] == ["2222222"]
