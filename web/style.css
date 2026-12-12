@@ -25,7 +25,9 @@ input, button, select {
 input { flex: 1 1 200px; min-width: 0; background: #15111c; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 input::placeholder { color: #8f85a3; }
 button, select { background: #2c2238; font-weight: 600; cursor: pointer; }
-button:hover, select:hover { background: #352a44; }
+button:hover:not(:disabled), select:hover { background: #352a44; }
+button:disabled { background: transparent; border-style: dashed; color: #9d93b0; cursor: default; }
+.plant-group { display: flex; align-items: center; gap: 8px; }
 .plant-label { display: flex; align-items: center; gap: 8px; color: #b8aecb; }
 :focus-visible { outline: 2px solid #ffd84a; outline-offset: 2px; }
 footer { margin-top: 24px; font-size: 0.875rem; color: #b8aecb; }

@@ -1,1 +1,1 @@
-fail: CHANGES NEEDED - 0 blockers, 4 should-fix (long message overflows at 360 px, title "i" reads as "l", footer claims saved after a failed write, plant select opens the reset dialog on arrow keys), 5 nits. See review.md.
+fail: CHANGES NEEDED - round 1 findings all fixed; 2 new should-fix from the "Plant it" button (focus lost to body after the dialog, disabled state invisible), 1 nit. See review.md.

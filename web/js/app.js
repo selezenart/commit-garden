@@ -121,6 +121,7 @@ export function start(doc = document, win = window) {
       $("plant").value = toy.garden().plant || "sprout";
       showStatus(toy.status());
     }
+    $("plant").focus(); // "Plant it" is disabled now and cannot keep the focus
   });
   doc.addEventListener("visibilitychange", () => {
     if (doc.visibilityState === "visible") showStatus(toy.refresh());
