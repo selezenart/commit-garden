@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date, timedelta
 
 import pytest
@@ -11,6 +12,8 @@ from commit_garden import widget as widgetmod
 from commit_garden.core import GardenState
 from commit_garden.sources.events import Event
 from test_app import NOW, Clock, commit_event, spin  # noqa: F401  (make fixture below)
+
+posix_writer = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows")
 
 H = ["%07x" % i for i in range(0xabc1, 0xabc6)]
 
@@ -43,6 +46,7 @@ def lines(log):
     return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
 
 
+@posix_writer
 def test_new_commit_writes_one_grow(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0])])
@@ -53,6 +57,7 @@ def test_new_commit_writes_one_grow(make, log):
     assert set(d) == {"stage", "health", "change", "x", "y", "screen"}
 
 
+@posix_writer
 def test_duplicate_hash_writes_nothing(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0])])
@@ -60,6 +65,7 @@ def test_duplicate_hash_writes_nothing(make, log):
     assert len(lines(log)) == 1
 
 
+@posix_writer
 def test_several_commits_one_event_each_with_growing_stage(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0]), commit_event(H[1]), commit_event(H[0]), commit_event(H[2])])
@@ -78,6 +84,7 @@ def test_startup_writes_nothing(make, log, tmp_path, monkeypatch):
     assert lines(src) == [json.loads(src.read_text().splitlines()[0])]  # nothing appended
 
 
+@posix_writer
 def test_day_evaluation_raising_wilt_writes_one_wilt(make, log):
     clock = Clock()
     ctrl = make(state=GardenState(last_day_evaluated=NOW.date() - timedelta(days=1)), clock=clock)
@@ -94,12 +101,13 @@ def test_day_change_without_wilt_writes_nothing(make, log):
     clock = Clock()
     ctrl = make(clock=clock)
     ctrl.on_events([commit_event(H[0])])
-    log.unlink()
+    log.unlink(missing_ok=True)
     clock.now = clock.now + timedelta(days=1)
     ctrl.on_tick()  # the day just ended had a commit: no wilt
     assert lines(log) == []
 
 
+@posix_writer
 def test_replant_and_species_change_write_replant(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0])])
@@ -126,6 +134,7 @@ def test_drag_resize_hide_show_write_nothing(make, log):
     assert not log.exists()
 
 
+@posix_writer
 def test_visible_gives_ints_hidden_gives_null(make, log):
     ctrl = make()
     ctrl.on_events([commit_event(H[0])])
@@ -138,6 +147,7 @@ def test_visible_gives_ints_hidden_gives_null(make, log):
     assert d["screen"] is None or isinstance(d["screen"], str)
 
 
+@posix_writer
 def test_wayland_gives_null(make, log, monkeypatch):
     monkeypatch.setattr(appmod, "is_wayland", lambda: True)
     ctrl = make()
@@ -201,6 +211,7 @@ def test_startup_catchup_silent_without_repos(make, log):
     assert ctrl.state.wilt > 0 and not log.exists()
 
 
+@posix_writer
 def test_midnight_wilt_with_repos_writes_one(make, log, tmp_path):
     from commit_garden.config import Config
     repo = tmp_path / "repo"
@@ -213,6 +224,7 @@ def test_midnight_wilt_with_repos_writes_one(make, log, tmp_path):
     assert [e["data"]["change"] for e in lines(log)] == ["wilt"]
 
 
+@posix_writer
 def test_writer_uses_the_readers_path(make, tmp_path):
     from commit_garden.config import Config, resolve_events_path
     custom = tmp_path / "custom" / "ev.jsonl"
@@ -231,6 +243,7 @@ def _scan_ctrl(make, tmp_path, **kw):
     return make(cfg=Config(repos=[str(repo)]), **kw)
 
 
+@posix_writer
 def test_first_scan_quiet_later_scans_emit_grow(make, log, tmp_path):
     from commit_garden.sources.gitscan import ScanResult
     ctrl = _scan_ctrl(make, tmp_path)
@@ -245,6 +258,7 @@ def test_first_scan_quiet_later_scans_emit_grow(make, log, tmp_path):
     assert lines(log)[0]["data"]["stage"] == 3
 
 
+@posix_writer
 def test_midnight_during_first_scan_reported_after_scan(make, log, tmp_path):
     from commit_garden.sources.gitscan import ScanResult
     clock = Clock()

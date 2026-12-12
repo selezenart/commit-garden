@@ -4,7 +4,10 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from datetime import datetime, timezone, timedelta
+
+import pytest
 
 from commit_garden.sources.events import EventLogReader
 from commit_garden.sources import writer
@@ -12,7 +15,10 @@ from commit_garden.state import load_state  # noqa: F401  (keeps import surface 
 
 DATA = {"stage": 7, "health": 0.75, "change": "grow", "x": 1, "y": 2, "screen": "S"}
 
+posix_writer = pytest.mark.skipif(sys.platform == "win32", reason="the shared-log writer is a no-op on Windows")
 
+
+@posix_writer
 def test_line_format_and_json_shape(tmp_path):
     log = tmp_path / "d" / "events.jsonl"
     now = datetime(2026, 12, 11, 10, 2, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -25,6 +31,7 @@ def test_line_format_and_json_shape(tmp_path):
     assert list(obj) == ["v", "ts", "source", "event", "data"]
 
 
+@posix_writer
 def test_ts_is_local_with_offset_seconds(tmp_path):
     log = tmp_path / "e.jsonl"
     writer.append_event("garden", DATA, env={"USELESS_FRIENDS_EVENTS": str(log)})
@@ -32,6 +39,7 @@ def test_ts_is_local_with_offset_seconds(tmp_path):
     assert datetime.fromisoformat(ts).utcoffset() is not None and "." not in ts
 
 
+@posix_writer
 def test_path_rule_env_then_xdg_then_home(tmp_path):
     a = tmp_path / "a.jsonl"
     assert writer.append_event("garden", DATA, env={"USELESS_FRIENDS_EVENTS": str(a)})
@@ -41,6 +49,7 @@ def test_path_rule_env_then_xdg_then_home(tmp_path):
     assert (xdg / "useless-friends" / "events.jsonl").exists()
 
 
+@posix_writer
 def test_modes_folder_0700_file_0600(tmp_path):
     old = os.umask(0)
     try:
@@ -52,6 +61,7 @@ def test_modes_folder_0700_file_0600(tmp_path):
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
 
 
+@posix_writer
 def test_appends_without_trim_or_rewrite(tmp_path):
     log = tmp_path / "e.jsonl"
     log.write_text('{"keep":1}\n')
@@ -63,6 +73,7 @@ def test_appends_without_trim_or_rewrite(tmp_path):
     assert lines[0] == '{"keep":1}' and len(lines) == 4 and log.stat().st_ino == ino
 
 
+@posix_writer
 def test_single_write_call(tmp_path, monkeypatch):
     calls = []
     real = os.write
@@ -94,6 +105,7 @@ def test_never_raises(tmp_path):
                                env={"USELESS_FRIENDS_EVENTS": str(tmp_path / "e.jsonl")}) is False
 
 
+@posix_writer
 def test_reader_ignores_garden(tmp_path):
     from commit_garden.core import LogCursor
     log = tmp_path / "e.jsonl"
@@ -105,6 +117,7 @@ def test_reader_ignores_garden(tmp_path):
     assert reader.poll() == []
 
 
+@posix_writer
 def test_explicit_path_overrides_env(tmp_path):
     p = tmp_path / "x" / "e.jsonl"
     assert writer.append_event("garden", DATA, env={"USELESS_FRIENDS_EVENTS": str(tmp_path / "no")}, path=p)

@@ -1,3 +1,3 @@
 pass
 
-v1.1: 320 passed, 1 xfailed (garden.gif, owner); prompt-goblin integration 8/8 PASS. Manual M8-M10 in test-report.md.
+Polish round: GIF deterministic (83 frames), fresh py3.12 venv uses PySide6-Essentials, 325 passed, CI YAML parses and matches README. Not run: py3.9, real CI (after push).

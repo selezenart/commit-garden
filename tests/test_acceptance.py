@@ -297,7 +297,6 @@ def test_ac7_readme_sections():
     assert re.search(r"^#+ .*Linux", t, re.M)
 
 
-@pytest.mark.xfail(reason="owner action: docs/garden.gif is recorded by hand", strict=False)
 def test_ac7_gif_file_exists():
     assert (ROOT / "docs" / "garden.gif").is_file()
 
