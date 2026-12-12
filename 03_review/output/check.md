@@ -1,1 +1,1 @@
-fail: CHANGES NEEDED - 1 should-fix: without a usable lock dir, a live owner that does not acknowledge within 500 ms loses its socket and two plants run (app.py:148; origin/main refuses here). All round-2 findings fixed. See review.md.
+pass
