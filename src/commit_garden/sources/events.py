@@ -34,10 +34,10 @@ class EventLogReader:
         self._cursor = LogCursor(path=c.path, offset=c.offset, inode=c.inode)
         self._exists = False
         self._last_error: Optional[str] = None
-        # In-memory only: (size, mtime_ns) seen at the last poll, and the last
-        # consumed bytes. Lets us notice a file replaced under the same inode
-        # (inode reuse, same-size rewrite). Unknown right after a restart.
-        self._sig: Optional[tuple] = None
+        # In-memory only: the last consumed bytes, compared on every poll. Lets us
+        # notice a file replaced under the same inode (inode reuse, same-size rewrite).
+        # Size and mtime are no shortcut: file times tick in steps of a few ms on some
+        # kernels, so a quick rewrite can leave both unchanged. Unknown after a restart.
         self._fp: Optional[bytes] = None
 
     @property
@@ -66,11 +66,10 @@ class EventLogReader:
         ino = st.st_ino
         if st.st_size < offset or (cur.inode and ino and cur.inode != ino):
             offset = 0
-        sig = (st.st_size, st.st_mtime_ns)
         try:
             with open(self._path, "rb") as f:
-                if offset and self._fp and sig != self._sig:
-                    # Changed since the last poll: do the consumed bytes still match?
+                if offset and self._fp:
+                    # Do the consumed bytes still match?
                     n = len(self._fp)
                     f.seek(max(offset - n, 0))
                     if f.read(n) != self._fp:
@@ -94,7 +93,7 @@ class EventLogReader:
             if ev is not None:
                 events.append(ev)
         self._cursor = LogCursor(path=str(self._path), offset=offset + len(complete), inode=ino)
-        self._sig, self._fp = sig, fp
+        self._fp = fp
         return events
 
 
