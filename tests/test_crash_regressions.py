@@ -158,7 +158,7 @@ def test_no_usable_lock_dir_asks_the_owner_before_listening(qapp, tmp_path, monk
     bad = blocker / "sub"  # cannot be created: its parent is a file
     b = appmod.SingleInstance(name, lock_dir=bad)
     b._server = _AlwaysListens()
-    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)  # live owner
+    monkeypatch.setattr(appmod, "owner_alive", lambda n, t=500: True)  # live owner
     assert b.listen() is False and b.other_running is True
 
 
@@ -169,7 +169,19 @@ def test_no_usable_lock_dir_live_owner_keeps_its_socket(qapp, tmp_path, monkeypa
     a = appmod.SingleInstance(name, lock_dir=bad)
     assert a.listen() is True
     b = appmod.SingleInstance(name, lock_dir=bad)
-    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)
+    monkeypatch.setattr(appmod, "owner_alive", lambda n, t=500: True)
+    assert b.listen() is False and b.other_running is True
+    assert a._server.isListening()
+    a.close()
+
+
+def test_no_usable_lock_dir_busy_owner_that_never_acks_is_not_replaced(qapp, tmp_path):
+    name = "cg-test-" + uuid.uuid4().hex
+    bad = tmp_path / "file" / "sub"
+    (tmp_path / "file").write_text("x")
+    a = appmod.SingleInstance(name, lock_dir=bad)
+    assert a.listen() is True  # its loop does not run below: it accepts but never answers
+    b = appmod.SingleInstance(name, lock_dir=bad)
     assert b.listen() is False and b.other_running is True
     assert a._server.isListening()
     a.close()

@@ -81,6 +81,18 @@ def instance_name() -> str:
     return "commit-garden-" + digest
 
 
+def owner_alive(name: str, timeout_ms: int = 500) -> bool:
+    """True if something accepts connections on the name. For ownership decisions only:
+    a dead owner's socket refuses, a busy or still starting one still connects."""
+    sock = QLocalSocket()
+    try:
+        sock.connectToServer(name)
+        return bool(sock.waitForConnected(timeout_ms))
+    finally:
+        sock.abort()
+        del sock
+
+
 def try_notify_running(name: str, timeout_ms: int = 500) -> bool:
     """Ask the running instance to show itself; True once it acknowledged.
 
@@ -145,7 +157,7 @@ class SingleInstance(QObject):
         """
         self.other_running = False
         state = self._acquire_lock()  # "held", "other" or "none"
-        if state == "none" and try_notify_running(self._name):
+        if state == "none" and owner_alive(self._name):
             state = "other"
         if state == "other":
             self.other_running = True
@@ -185,7 +197,7 @@ class SingleInstance(QObject):
         # Held. An empty or corrupt file names no owner and is never stale by itself. When
         # no live owner answers either, let Qt judge it under its own guard lock: a lock
         # younger than 5 s (just taken by another launch) does not count as stale.
-        if lock.getLockInfo()[0] == 0 and not try_notify_running(self._name, 500):
+        if lock.getLockInfo()[0] == 0 and not owner_alive(self._name):
             lock.setStaleLockTime(5000)
             got = lock.tryLock(0)
             lock.setStaleLockTime(0)
@@ -582,8 +594,9 @@ def run() -> int:
     if not single.listen():
         if single.other_running:
             if not try_notify_running(name, 1000):  # ask the owner to show itself
+                where = " (lock file: %s)" % single.lock_path if single.lock_path else ""
                 print("commit-garden: another instance seems to be running but did not answer"
-                      " (lock file: %s)" % single.lock_path)
+                      + where)
             return 0
         print("commit-garden: could not set up the single-instance socket; not starting")
         return 1

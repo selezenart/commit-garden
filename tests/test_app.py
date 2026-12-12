@@ -162,7 +162,7 @@ def test_corrupt_lock_without_answering_owner_is_replaced(qapp, tmp_path):
 def test_corrupt_lock_with_live_owner_is_respected(qapp, tmp_path, monkeypatch):
     name = "cg-test-" + uuid.uuid4().hex
     (tmp_path / (name + ".lock")).write_text("garbage")
-    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)  # an owner answers
+    monkeypatch.setattr(appmod, "owner_alive", lambda n, t=500: True)  # an owner answers
     si = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert si.listen() is False and si.other_running is True
     assert (tmp_path / (name + ".lock")).exists()

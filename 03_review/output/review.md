@@ -1,58 +1,44 @@
-# Review - CI fixes round 2 (F02)
+# Review - CI fixes round 3 (F02)
 
-Verdict: **CHANGES NEEDED** (1 blocker, 1 should-fix, 2 nits)
+Verdict: **CHANGES NEEDED** (0 blockers, 1 should-fix, 0 nits)
 
-Scope: `git diff 3e86e66 fec1573` (branch `fix/ci-platforms`) and the "Round 2" section of
+Scope: `git diff fec1573 56b7c06` (branch `fix/ci-platforms`) and the "Round 3" section of
 `02_build/output/F02.md`.
 
-## Round-1 findings: status
+## Round-2 findings: status
 | # | Finding | Status |
 |---|---|---|
-| 1 | should-fix: no usable lock dir, second launch takes the live owner's socket | fixed on macOS and Linux, not on Windows (finding 1) |
-| 2 | should-fix: crash test lost the "client already gone" case | fixed (`tests/test_crash_regressions.py:443-445`) |
-| 3 | nit: silent exit without an ack, empty lock file blocks start-up | message fixed; the new recovery has a race (finding 2) |
-| 4 | nit: duplicated notify helper | fixed (`tests/notify_helper.py`; one loop per use, same client) |
+| 1 | blocker: Windows allows two owners without a lock dir, and the new test should fail there | fixed for an owner that answers: the owner is asked before `listen()`, and a stub server that always listens covers it on every OS. Finding 1 is what remains |
+| 2 | should-fix: corrupt-lock recovery can delete another launch's fresh lock | fixed: no manual `unlink()`, Qt decides under its own guard lock |
+| 3 | nit: the stale-socket test had no stale socket | fixed: an owner process ends with `os._exit`, and the test proves the socket is still there |
+| 4 | nit: wrong test count in the notes | fixed |
 
 ## Findings
 
-1. **blocker** - `src/commit_garden/app.py:153-158` and `tests/test_crash_regressions.py:158`: the
-   path without a lock calls `listen()` first and treats success as "no other owner". The first CI
-   run showed that on Windows a second `listen()` on the same name succeeds while the owner lives
-   (`ci-findings-1.md`, item 5; the `SingleInstance` docstring says the same). So on Windows two
-   plants still run in this case. The new test
-   `test_no_usable_lock_dir_never_steals_a_live_owner` is not skipped on Windows and asserts
-   `b.listen() is False`, so it should fail in all 4 Windows jobs. I can't run Windows here; with
-   a stub server whose `listen()` always succeeds, both instances returned True even though
-   `try_notify_running` was stubbed to report a live owner.
-   Fix: in the path without a lock, call `try_notify_running()` before `listen()`. If it is
-   acknowledged, set `other_running = True` and return False. Then `listen()`, and on failure
-   `removeServer()` and `listen()` again. Add a test with such a stub server, so this is covered
-   on every OS.
-
-2. **should-fix** - `src/commit_garden/app.py:186-194`: the corrupt-lock recovery can let two
-   plants run. Nothing protects the step from the second `getLockInfo()` to `path.unlink()`. If
-   A and B both see the corrupt file, A can delete it and take the lock, and then B deletes A's
-   new, valid lock file and takes the lock too. B then removes A's socket. Reproduced by forcing
-   that order: both `listen()` calls returned True. The window is very short: 25 trials with 4
-   simultaneous launches on a corrupt file gave one owner every time, as did 25 trials with no
-   lock file.
-   Fix: drop the manual `unlink()` and let Qt do it. `QLockFile` removes stale locks under its own
-   guard lock (`.rmlock`) and checks again before it deletes. When `getLockInfo()` names no pid
-   and nobody answers, call `setStaleLockTime(5000)`, `tryLock(0)`, then `setStaleLockTime(0)`. A
-   lock that another launch has just taken is too new to count as stale. I tried this: an empty
-   file 60 s old gave one owner in 25 of 25 trials with 4 launches. `test_corrupt_lock_without_answering_owner_is_replaced`
-   then needs an old mtime (`os.utime`). A corrupt file younger than 5 s is refused once, with
-   the new message.
-
-3. **nit** - `tests/test_crash_regressions.py:162-166`: the comment says a stale socket is
-   replaced, but `a.close()` already removed the socket, so `removeServer()` in that path is never
-   tested. Let an owner process end with `os._exit` while listening, then call `c.listen()`.
-
-4. **nit** - `02_build/output/F02.md`, "Round 2": it says 336 tests; the suite has 334.
+1. **should-fix** - `src/commit_garden/app.py:148`, `:156-158`: without a usable lock, a live owner
+   that does not acknowledge within 500 ms counts as dead, and its socket is removed. This can
+   happen when the owner is hung, or is still starting up and does not run its event loop yet
+   (two launches close together). Reproduced on macOS with an uncreatable lock dir: A listens but
+   does not run its loop, then B's `listen()` returns True, so two plants run. In the same
+   situation `origin/main` refuses B with `other_running = True`, so this is a regression. It came
+   with the ack change: `try_notify_running()` used to return True once connected and now only
+   after an ack. I missed this in rounds 1 and 2, and the order I suggested there has the same gap.
+   It needs both an unusable state dir and a busy owner, so it is rare.
+   The corrupt-lock check at `:188` uses the same test: an old corrupt file plus a hung owner also
+   counts as "nobody there".
+   Fix: for ownership, "connected" is enough, because a dead owner's socket refuses the connection.
+   Add a small helper `owner_alive(name, timeout_ms)` that returns True once
+   `waitForConnected()` succeeds, then aborts the socket. Use it at `:148` and `:188`. Keep
+   `try_notify_running()` with its ack for the "show" message in `run()`. Test: A listens without
+   running its loop, and B, with the same unusable dir and nothing monkeypatched, must be
+   refused. The tests that fake a live owner must then patch the new helper. In `run()`, leave out
+   the lock file part of the message when `lock_path` is None, because this case can now reach it.
 
 ## What I checked
-- Offscreen pytest, full suite, once: **334 passed, exit 0**. Nothing ran on the real display.
-- The no-ack message is one line with the lock file path, exit code 0.
+- Offscreen pytest, full suite, once: **336 passed, exit 0**. Nothing ran on the real display.
+- Order with a lock: take the lock, remove the old socket, listen; the lock is released if
+  `listen()` fails. No regression found. 25 trials with 4 simultaneous launches gave exactly one
+  owner every time, both with an old corrupt lock file and with no lock file.
 - Privacy: no local paths, names or emails in the diff; noreply author and committer.
 
 ## Not verifiable here

@@ -1,1 +1,1 @@
-fail: CHANGES NEEDED - 1 blocker (without a lock dir, Windows still allows two owners and the new test should fail there), 1 should-fix (corrupt-lock recovery can delete another launch's fresh lock), 2 nits. See review.md.
+fail: CHANGES NEEDED - 1 should-fix: without a usable lock dir, a live owner that does not acknowledge within 500 ms loses its socket and two plants run (app.py:148; origin/main refuses here). All round-2 findings fixed. See review.md.
