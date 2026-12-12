@@ -138,26 +138,27 @@ class SingleInstance(QObject):
         self.other_running = False
 
     def listen(self) -> bool:
-        """Become the owner. False if it failed; `other_running` says a live instance owns it."""
+        """Become the owner. False if it failed; `other_running` says a live instance owns it.
+
+        Order matters: the lock decides who owns the app. Without a usable lock the socket
+        decides, but a listen() can succeed next to a live owner (Windows pipes), so ask first.
+        """
         self.other_running = False
-        state = self._acquire_lock()
+        state = self._acquire_lock()  # "held", "other" or "none"
+        if state == "none" and try_notify_running(self._name):
+            state = "other"
         if state == "other":
             self.other_running = True
             return False
         if state == "held":
             QLocalServer.removeServer(self._name)  # we own the app: any old socket is stale
-            if self._server.listen(self._name):
-                return True
+        ok = self._server.listen(self._name)
+        if not ok and state == "none":  # nobody answered above: a stale socket from a crash
+            QLocalServer.removeServer(self._name)
+            ok = self._server.listen(self._name)
+        if not ok:
             self._release_lock()
-            return False
-        # No usable lock (state dir missing or read-only): the socket alone decides.
-        if self._server.listen(self._name):
-            return True
-        if try_notify_running(self._name):  # a live owner: never delete its socket
-            self.other_running = True
-            return False
-        QLocalServer.removeServer(self._name)  # stale socket from a crash
-        return self._server.listen(self._name)
+        return ok
 
     @property
     def lock_path(self) -> Optional[str]:
@@ -181,17 +182,16 @@ class SingleInstance(QObject):
             return "held"
         if lock.error() != QLockFile.LockError.LockFailedError:
             return "none"  # permission or unknown error: do not block the app
-        # Held. An empty or corrupt lock file names no owner and is never stale by itself:
-        # it only counts as stale when no live owner answers on the socket.
+        # Held. An empty or corrupt file names no owner and is never stale by itself. When
+        # no live owner answers either, let Qt judge it under its own guard lock: a lock
+        # younger than 5 s (just taken by another launch) does not count as stale.
         if lock.getLockInfo()[0] == 0 and not try_notify_running(self._name, 500):
-            if lock.getLockInfo()[0] == 0:
-                try:
-                    path.unlink()
-                except OSError:
-                    return "other"
-                if lock.tryLock(0):
-                    self._lock = lock
-                    return "held"
+            lock.setStaleLockTime(5000)
+            got = lock.tryLock(0)
+            lock.setStaleLockTime(0)
+            if got:
+                self._lock = lock
+                return "held"
         return "other"
 
     def _release_lock(self) -> None:

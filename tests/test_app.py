@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import types
@@ -149,7 +150,10 @@ def test_stale_lock_of_dead_owner_is_taken_over(qapp, tmp_path):
 
 def test_corrupt_lock_without_answering_owner_is_replaced(qapp, tmp_path):
     name = "cg-test-" + uuid.uuid4().hex
-    (tmp_path / (name + ".lock")).write_text("")  # empty: names no owner
+    lock = tmp_path / (name + ".lock")
+    lock.write_text("")  # empty: names no owner
+    old = time.time() - 60  # old enough for Qt to call it stale
+    os.utime(lock, (old, old))
     si = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert si.listen() is True
     si.close()

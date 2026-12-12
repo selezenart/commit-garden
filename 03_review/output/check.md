@@ -1,1 +1,1 @@
-fail: CHANGES NEEDED - 2 should-fix (without a usable lock dir a second launch takes the live owner's socket, app.py:144; crash regression test no longer covers clients that left before the server ran), 2 nits. See review.md.
+fail: CHANGES NEEDED - 1 blocker (without a lock dir, Windows still allows two owners and the new test should fail there), 1 should-fix (corrupt-lock recovery can delete another launch's fresh lock), 2 nits. See review.md.

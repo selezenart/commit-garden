@@ -142,26 +142,58 @@ def test_second_listener_does_not_steal_live_socket(qapp):
     a.close()
 
 
-def test_no_usable_lock_dir_never_steals_a_live_owner(qapp, tmp_path):
+class _AlwaysListens:
+    """Stands in for a Windows named pipe: a second listen() on a used name succeeds."""
+    def listen(self, name):
+        return True
+
+    def close(self):
+        pass
+
+
+def test_no_usable_lock_dir_asks_the_owner_before_listening(qapp, tmp_path, monkeypatch):
     name = "cg-test-" + uuid.uuid4().hex
     blocker = tmp_path / "file"
     blocker.write_text("x")
     bad = blocker / "sub"  # cannot be created: its parent is a file
+    b = appmod.SingleInstance(name, lock_dir=bad)
+    b._server = _AlwaysListens()
+    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)  # live owner
+    assert b.listen() is False and b.other_running is True
+
+
+def test_no_usable_lock_dir_live_owner_keeps_its_socket(qapp, tmp_path, monkeypatch):
+    name = "cg-test-" + uuid.uuid4().hex
+    bad = tmp_path / "file" / "sub"
+    (tmp_path / "file").write_text("x")
     a = appmod.SingleInstance(name, lock_dir=bad)
     assert a.listen() is True
     b = appmod.SingleInstance(name, lock_dir=bad)
-    # the live owner answers from this loop while b asks it from the same thread: fake the answer
-    import commit_garden.app as m
-    orig = m.try_notify_running
-    m.try_notify_running = lambda n, t=500: True
-    try:
-        assert b.listen() is False and b.other_running is True
-    finally:
-        m.try_notify_running = orig
+    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)
+    assert b.listen() is False and b.other_running is True
     assert a._server.isListening()
-    # and with nobody answering, a stale socket is replaced
     a.close()
-    c = appmod.SingleInstance(name, lock_dir=bad)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no socket file on Windows")
+def test_no_usable_lock_dir_replaces_a_stale_socket(qapp, tmp_path):
+    name = "cg-test-" + uuid.uuid4().hex
+    bad = tmp_path / "file" / "sub"
+    (tmp_path / "file").write_text("x")
+    r = run_py("""
+        import os
+        from PySide6.QtWidgets import QApplication
+        from commit_garden import app as a
+        app = QApplication([])
+        si = a.SingleInstance(%r, lock_dir=%r)
+        assert si.listen()
+        os._exit(0)  # dies without cleaning up: the socket file stays
+    """ % (name, str(bad)), tmp_path)
+    assert r.returncode == 0, r.stderr[-500:]
+    from PySide6.QtNetwork import QLocalServer
+    probe = QLocalServer()
+    assert not probe.listen(name)
+    c = appmod.SingleInstance(name, lock_dir=bad)  # nobody answers: the stale socket goes
     assert c.listen() is True
     c.close()
 
