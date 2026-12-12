@@ -1,1 +1,1 @@
-pass
+fail: CHANGES NEEDED - 2 should-fix (without a usable lock dir a second launch takes the live owner's socket, app.py:144; crash regression test no longer covers clients that left before the server ran), 2 nits. See review.md.

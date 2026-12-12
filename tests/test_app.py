@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from commit_garden import app as appmod
+from notify_helper import notify_from_process
 from commit_garden.config import Config
 from commit_garden.core import CommitEvent, GardenState
 from commit_garden.sources.events import Event
@@ -20,12 +21,6 @@ from commit_garden.state import load_state
 NOW = datetime(2026, 12, 11, 12, 0, 0)
 H1 = "a" * 40
 
-CLIENT_CODE = ("import sys\n"
-          "from PySide6.QtCore import QCoreApplication\n"
-          "from commit_garden import app\n"
-          "qc = QCoreApplication([])\n"
-          "sys.exit(0 if app.try_notify_running(sys.argv[1], 3000) else 3)\n")
-
 
 
 def spin(app, cond, timeout=3.0):
@@ -34,22 +29,6 @@ def spin(app, cond, timeout=3.0):
         app.processEvents()
         time.sleep(0.01)
     return cond()
-
-
-def notify_from_process(app, name):
-    """Run the client in its own process (as in real use) while this one serves the owner.
-
-    A thread would not do: PySide keeps the GIL during QLocalSocket waits, starving the owner.
-    """
-    import os
-    import subprocess
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
-    p = subprocess.Popen([sys.executable, "-c", CLIENT_CODE, name], env=env)
-    spin(app, lambda: p.poll() is not None, 15)
-    if p.poll() is None:
-        p.kill()
-        p.wait()
-    return p.returncode == 0
 
 
 def commit_event(h, day=NOW.date()):
@@ -166,6 +145,38 @@ def test_stale_lock_of_dead_owner_is_taken_over(qapp, tmp_path):
     si = appmod.SingleInstance(name, lock_dir=tmp_path)
     assert si.listen() is True
     si.close()
+
+
+def test_corrupt_lock_without_answering_owner_is_replaced(qapp, tmp_path):
+    name = "cg-test-" + uuid.uuid4().hex
+    (tmp_path / (name + ".lock")).write_text("")  # empty: names no owner
+    si = appmod.SingleInstance(name, lock_dir=tmp_path)
+    assert si.listen() is True
+    si.close()
+
+
+def test_corrupt_lock_with_live_owner_is_respected(qapp, tmp_path, monkeypatch):
+    name = "cg-test-" + uuid.uuid4().hex
+    (tmp_path / (name + ".lock")).write_text("garbage")
+    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: True)  # an owner answers
+    si = appmod.SingleInstance(name, lock_dir=tmp_path)
+    assert si.listen() is False and si.other_running is True
+    assert (tmp_path / (name + ".lock")).exists()
+
+
+def test_run_second_launch_without_ack_prints_one_line(qapp, monkeypatch, capsys):
+    class Fake:
+        other_running = True
+        lock_path = "x.lock"
+
+        def __init__(self, name): pass
+        def listen(self): return False
+
+    monkeypatch.setattr(appmod, "SingleInstance", Fake)
+    monkeypatch.setattr(appmod, "try_notify_running", lambda n, t=500: False)
+    assert appmod.run() == 0
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "did not answer" in out and "x.lock" in out
 
 
 # --- controller ----------------------------------------------------------

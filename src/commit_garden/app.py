@@ -132,6 +132,7 @@ class SingleInstance(QObject):
         self._name = name or instance_name()
         self._lock_dir = lock_dir
         self._lock: Optional[QLockFile] = None
+        self._lock_file: Optional[str] = None
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_connection)
         self.other_running = False
@@ -139,31 +140,59 @@ class SingleInstance(QObject):
     def listen(self) -> bool:
         """Become the owner. False if it failed; `other_running` says a live instance owns it."""
         self.other_running = False
-        if not self._acquire_lock():
+        state = self._acquire_lock()
+        if state == "other":
+            self.other_running = True
             return False
-        QLocalServer.removeServer(self._name)  # we own the app: any old socket is stale
+        if state == "held":
+            QLocalServer.removeServer(self._name)  # we own the app: any old socket is stale
+            if self._server.listen(self._name):
+                return True
+            self._release_lock()
+            return False
+        # No usable lock (state dir missing or read-only): the socket alone decides.
         if self._server.listen(self._name):
             return True
-        self._release_lock()
-        return False
+        if try_notify_running(self._name):  # a live owner: never delete its socket
+            self.other_running = True
+            return False
+        QLocalServer.removeServer(self._name)  # stale socket from a crash
+        return self._server.listen(self._name)
 
-    def _acquire_lock(self) -> bool:
+    @property
+    def lock_path(self) -> Optional[str]:
+        return self._lock_file
+
+    def _acquire_lock(self) -> str:
+        """"held", "other" (a live owner holds it) or "none" (no lock can be used)."""
         if self._lock is not None:
-            return True
+            return "held"
         try:
             d = Path(self._lock_dir) if self._lock_dir is not None else state_dir()
             d.mkdir(parents=True, exist_ok=True)
         except OSError:
-            return True  # no usable state dir: best effort, the server decides
-        lock = QLockFile(str(d / (self._name + ".lock")))
+            return "none"
+        path = d / (self._name + ".lock")
+        self._lock_file = str(path)
+        lock = QLockFile(self._lock_file)
         lock.setStaleLockTime(0)  # only a dead owner makes a lock stale, never its age
         if lock.tryLock(0):
             self._lock = lock
-            return True
-        if lock.error() == QLockFile.LockError.LockFailedError:
-            self.other_running = True
-            return False
-        return True  # permission or unknown error: do not block the app
+            return "held"
+        if lock.error() != QLockFile.LockError.LockFailedError:
+            return "none"  # permission or unknown error: do not block the app
+        # Held. An empty or corrupt lock file names no owner and is never stale by itself:
+        # it only counts as stale when no live owner answers on the socket.
+        if lock.getLockInfo()[0] == 0 and not try_notify_running(self._name, 500):
+            if lock.getLockInfo()[0] == 0:
+                try:
+                    path.unlink()
+                except OSError:
+                    return "other"
+                if lock.tryLock(0):
+                    self._lock = lock
+                    return "held"
+        return "other"
 
     def _release_lock(self) -> None:
         if self._lock is not None:
@@ -552,7 +581,9 @@ def run() -> int:
     single = SingleInstance(name)
     if not single.listen():
         if single.other_running:
-            try_notify_running(name, 1000)  # best effort: ask the owner to show itself
+            if not try_notify_running(name, 1000):  # ask the owner to show itself
+                print("commit-garden: another instance seems to be running but did not answer"
+                      " (lock file: %s)" % single.lock_path)
             return 0
         print("commit-garden: could not set up the single-instance socket; not starting")
         return 1

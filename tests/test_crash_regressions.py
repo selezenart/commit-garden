@@ -17,6 +17,7 @@ import pytest
 from PySide6.QtCore import QEvent, QCoreApplication
 
 from commit_garden import app as appmod
+from notify_helper import NOTIFY_PRELUDE, notify_from_process
 from commit_garden import macos, widget
 from commit_garden.config import Config
 from commit_garden.core import GardenState, PlantView
@@ -25,28 +26,6 @@ from commit_garden.state import load_state, save_state
 
 NOW = datetime(2026, 12, 11, 12, 0, 0)
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
-
-
-NOTIFY_PRELUDE = """
-import os, subprocess, sys, time
-CLIENT = (
-    "import sys\\n"
-    "from PySide6.QtCore import QCoreApplication\\n"
-    "from commit_garden import app\\n"
-    "qc = QCoreApplication([])\\n"
-    "sys.exit(0 if app.try_notify_running(sys.argv[1], 3000) else 3)\\n")
-
-
-def notify(app, name):
-    # own process: PySide keeps the GIL during QLocalSocket waits, so a thread would starve the owner
-    p = subprocess.Popen([sys.executable, "-c", CLIENT, name])
-    end = time.time() + 15
-    while p.poll() is None and time.time() < end:
-        app.processEvents(); time.sleep(0.002)
-    if p.poll() is None:
-        p.kill(); p.wait()
-    return p.returncode == 0
-"""
 
 
 def run_py(code, tmp_path, timeout=60):
@@ -158,10 +137,33 @@ def test_second_listener_does_not_steal_live_socket(qapp):
     b = appmod.SingleInstance(name)
     assert b.listen() is False and b.other_running is True
     # a's server answers only while the event loop runs; the client is its own process
-    from test_app import notify_from_process
     assert notify_from_process(qapp, name) is True  # a is alive and reachable
     assert fired == [1]
     a.close()
+
+
+def test_no_usable_lock_dir_never_steals_a_live_owner(qapp, tmp_path):
+    name = "cg-test-" + uuid.uuid4().hex
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    bad = blocker / "sub"  # cannot be created: its parent is a file
+    a = appmod.SingleInstance(name, lock_dir=bad)
+    assert a.listen() is True
+    b = appmod.SingleInstance(name, lock_dir=bad)
+    # the live owner answers from this loop while b asks it from the same thread: fake the answer
+    import commit_garden.app as m
+    orig = m.try_notify_running
+    m.try_notify_running = lambda n, t=500: True
+    try:
+        assert b.listen() is False and b.other_running is True
+    finally:
+        m.try_notify_running = orig
+    assert a._server.isListening()
+    # and with nobody answering, a stale socket is replaced
+    a.close()
+    c = appmod.SingleInstance(name, lock_dir=bad)
+    assert c.listen() is True
+    c.close()
 
 
 def test_listen_fails_when_live_owner(qapp, tmp_path):
@@ -438,6 +440,9 @@ def test_r3_disconnected_sockets_are_deleted_subprocess(tmp_path):
         assert si.listen()
         for _ in range(5):
             assert notify(app, name)  # connects, writes, waits for the ack, disconnects
+        # clients that give up (no ack) before the owner's loop ever runs: already gone when it does
+        for _ in range(3):
+            assert not notify(app, name, serve=False, wait_ms=300)
         end = time.time() + 2
         while time.time() < end:
             app.processEvents()
