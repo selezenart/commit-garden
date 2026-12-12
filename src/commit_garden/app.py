@@ -7,11 +7,12 @@ import hashlib
 import os
 import threading
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QLockFile, QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -80,8 +81,26 @@ def instance_name() -> str:
     return "commit-garden-" + digest
 
 
+def owner_alive(name: str, timeout_ms: int = 500) -> bool:
+    """True if something accepts connections on the name. For ownership decisions only:
+    a dead owner's socket refuses, a busy or still starting one still connects."""
+    sock = QLocalSocket()
+    try:
+        sock.connectToServer(name)
+        return bool(sock.waitForConnected(timeout_ms))
+    finally:
+        sock.abort()
+        del sock
+
+
 def try_notify_running(name: str, timeout_ms: int = 500) -> bool:
-    """True if another instance answered (and was asked to show itself)."""
+    """Ask the running instance to show itself; True once it acknowledged.
+
+    The client keeps the connection open until the owner replied: on Windows a pipe
+    closed before the server read it loses the message. Every wait is bounded. The
+    owner answers from its event loop, so call this from a process or thread that
+    is not the owner's GUI thread.
+    """
     sock = QLocalSocket()
     try:
         sock.connectToServer(name)
@@ -89,39 +108,112 @@ def try_notify_running(name: str, timeout_ms: int = 500) -> bool:
             return False
         sock.write(b"show\n")
         sock.flush()
-        sock.waitForBytesWritten(timeout_ms)
+        sock.waitForBytesWritten(timeout_ms)  # False also when already written: not an error
+        acked = False
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        buf = b""
+        while time.monotonic() < deadline:
+            if sock.bytesAvailable() == 0 and not sock.waitForReadyRead(
+                    max(1, int((deadline - time.monotonic()) * 1000))):
+                break
+            buf += bytes(sock.readAll())
+            if b"ok" in buf:
+                acked = True
+                break
         sock.disconnectFromServer()
         if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
             sock.waitForDisconnected(timeout_ms)
-        return True
+        return acked
     finally:
         sock.abort()  # the socket is Python-owned and freed right here, not at exit
         del sock
 
 
 class SingleInstance(QObject):
+    """Ownership by a per-user lock file; the local server only carries the "show" message.
+
+    A QLocalServer is a named pipe on Windows, where a second listen() on the same name
+    can succeed while the owner lives, so it cannot decide who owns the app.
+    """
+
     show_requested = Signal()
 
-    def __init__(self, name: Optional[str] = None, parent=None) -> None:
+    def __init__(self, name: Optional[str] = None, parent=None,
+                 lock_dir: Optional[Path] = None) -> None:
         super().__init__(parent)
         self._name = name or instance_name()
+        self._lock_dir = lock_dir
+        self._lock: Optional[QLockFile] = None
+        self._lock_file: Optional[str] = None
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_connection)
         self.other_running = False
 
     def listen(self) -> bool:
-        """Listen on the name. False if it failed; `other_running` says a live instance owns it."""
+        """Become the owner. False if it failed; `other_running` says a live instance owns it.
+
+        Order matters: the lock decides who owns the app. Without a usable lock the socket
+        decides, but a listen() can succeed next to a live owner (Windows pipes), so ask first.
+        """
         self.other_running = False
-        if self._server.listen(self._name):
-            return True
-        if try_notify_running(self._name):  # a live owner: never delete its socket
+        state = self._acquire_lock()  # "held", "other" or "none"
+        if state == "none" and owner_alive(self._name):
+            state = "other"
+        if state == "other":
             self.other_running = True
             return False
-        QLocalServer.removeServer(self._name)  # stale socket from a crash
-        return self._server.listen(self._name)
+        if state == "held":
+            QLocalServer.removeServer(self._name)  # we own the app: any old socket is stale
+        ok = self._server.listen(self._name)
+        if not ok and state == "none":  # nobody answered above: a stale socket from a crash
+            QLocalServer.removeServer(self._name)
+            ok = self._server.listen(self._name)
+        if not ok:
+            self._release_lock()
+        return ok
+
+    @property
+    def lock_path(self) -> Optional[str]:
+        return self._lock_file
+
+    def _acquire_lock(self) -> str:
+        """"held", "other" (a live owner holds it) or "none" (no lock can be used)."""
+        if self._lock is not None:
+            return "held"
+        try:
+            d = Path(self._lock_dir) if self._lock_dir is not None else state_dir()
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return "none"
+        path = d / (self._name + ".lock")
+        self._lock_file = str(path)
+        lock = QLockFile(self._lock_file)
+        lock.setStaleLockTime(0)  # only a dead owner makes a lock stale, never its age
+        if lock.tryLock(0):
+            self._lock = lock
+            return "held"
+        if lock.error() != QLockFile.LockError.LockFailedError:
+            return "none"  # permission or unknown error: do not block the app
+        # Held. An empty or corrupt file names no owner and is never stale by itself. When
+        # no live owner answers either, let Qt judge it under its own guard lock: a lock
+        # younger than 5 s (just taken by another launch) does not count as stale.
+        if lock.getLockInfo()[0] == 0 and not owner_alive(self._name):
+            lock.setStaleLockTime(5000)
+            got = lock.tryLock(0)
+            lock.setStaleLockTime(0)
+            if got:
+                self._lock = lock
+                return "held"
+        return "other"
+
+    def _release_lock(self) -> None:
+        if self._lock is not None:
+            self._lock.unlock()
+            self._lock = None
 
     def close(self) -> None:
         self._server.close()
+        self._release_lock()
 
     def _on_connection(self) -> None:
         while self._server.hasPendingConnections():
@@ -144,6 +236,8 @@ class SingleInstance(QObject):
         data = bytes(sock.readAll())
         if b"show" in data:
             self.show_requested.emit()
+            sock.write(b"ok\n")  # acknowledge; the client closes the connection
+            sock.flush()
 
 
 # --- controller ----------------------------------------------------------
@@ -496,11 +590,13 @@ def run() -> int:
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)
     name = instance_name()
-    if try_notify_running(name):
-        return 0
     single = SingleInstance(name)
     if not single.listen():
         if single.other_running:
+            if not try_notify_running(name, 1000):  # ask the owner to show itself
+                where = " (lock file: %s)" % single.lock_path if single.lock_path else ""
+                print("commit-garden: another instance seems to be running but did not answer"
+                      + where)
             return 0
         print("commit-garden: could not set up the single-instance socket; not starting")
         return 1
@@ -520,3 +616,4 @@ def run() -> int:
         # Any exit path, including an exception before or during exec(): never leave a
         # running scan thread for interpreter shutdown to destroy (Qt aborts on that).
         ctrl.stop_scan()
+        single.close()  # release the lock on every exit path

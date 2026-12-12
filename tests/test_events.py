@@ -75,6 +75,42 @@ def test_rotation_new_inode(tmp_path):
     assert r.cursor.inode == os.stat(p).st_ino
 
 
+def test_same_inode_same_size_rewrite_is_detected(tmp_path):
+    """Inode reuse (delete + recreate) simulated deterministically: rewrite in place."""
+    p = tmp_path / "e.jsonl"
+    p.write_text(line(data={"hash": "1111111"}))
+    r = EventLogReader(p)
+    assert len(r.poll()) == 1
+    ino, size = os.stat(p).st_ino, os.stat(p).st_size
+    st = os.stat(p)
+    with open(p, "r+b") as f:  # same inode, same size, different bytes
+        f.write(line(data={"hash": "2222222"}).encode())
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    assert (os.stat(p).st_ino, os.stat(p).st_size) == (ino, size)
+    got = r.poll()
+    assert [e.data["hash"] for e in got] == ["2222222"]
+    assert r.poll() == []  # idle afterwards
+
+
+def test_append_after_unchanged_prefix_not_reread(tmp_path):
+    p = tmp_path / "e.jsonl"
+    p.write_text(line(data={"hash": "1111111"}))
+    r = EventLogReader(p)
+    r.poll()
+    with open(p, "a") as f:
+        f.write(line(data={"hash": "2222222"}))
+    assert [e.data["hash"] for e in r.poll()] == ["2222222"]
+
+
+def test_restart_with_saved_cursor_does_not_reread(tmp_path):
+    p = tmp_path / "e.jsonl"
+    p.write_text(line(data={"hash": "1111111"}))
+    r = EventLogReader(p)
+    r.poll()
+    r2 = EventLogReader(p, r.cursor)
+    assert r2.poll() == []
+
+
 def test_inode_zero_or_none_skips_check(tmp_path):
     p = tmp_path / "e.jsonl"
     p.write_text(line())
