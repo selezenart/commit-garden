@@ -5,7 +5,7 @@
 A tiny pixel plant that lives on your desktop and grows with every git commit.
 Skip a day and it starts to wilt; commit again and it recovers.
 
-There is also a browser toy version, see [web/ITCH.md](web/ITCH.md).
+**[Try it in your browser on itch.io](https://selezenart.itch.io/commit-garden)**: a small toy version of the same plant.
 
 ![commit-garden demo](docs/garden.gif)
 
