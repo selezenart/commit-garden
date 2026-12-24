@@ -28,12 +28,20 @@ Deliberate break from ICM layout: product code lives at the repo root, not in `0
 
 ## Current state
 
+As of 2026-12-24: v1.1.0 is released, everything built so far is merged to `main` (#1-#8), and no build round is open.
+
 - 00_brief: SOW received 2026-12-11, plus [addendum](00_brief/addendum-2026-12-11.md) (demo look, plant species, public GitHub repo).
-- 01_architecture: pass 2026-12-11 (`01_architecture/output/check.md`).
-- 02_build: T01-T09 built; fix round F01 (3 native crashes + review findings, 3 rounds) done.
-- 03_review: pass (round 4, owner approved an extra fix round for the nits).
-- 04_test: pass (`04_test/output/test-report.md`); manual checks M1-M7 there wait for the owner.
-- v1.1 (branch `feature/v1.1-garden-events`): T10 contract sync to rev. 2.3, T11 `garden` events. Review pass (round 2), tests pass, manual M8-M10 open. Waits for the owner to approve the push.
+- 01_architecture: pass 2026-12-11 (`01_architecture/output/check.md`); browser toy design in `01_architecture/output/design-web.md`.
+- 02_build: all merged. v1 (T01-T09, F01: #1), v1.1 `garden` events (T10-T11: #2), start-up crash fix (#3), release polish (T12-T14: #4), browser toy in `web/` (T15-T21: #5), CI fixes (F02: #6), README links to itch.io and prompt-goblin (#7, #8).
+- 03_review: pass; last review was the browser toy, round 3.
+- 04_test: pass (`04_test/output/test-report.md`). CI runs the Python tests on Linux, macOS and Windows (3.9, 3.12-3.14) and the browser toy tests.
+- Released 2026-12-12: GitHub release `v1.1.0`. The [itch.io page](https://selezenart.itch.io/commit-garden) is public: browser toy, the v1.1.0 wheel as download, install steps. Its files do not update themselves: upload a new zip or wheel there after each release.
+
+Manual checks (list in `04_test/output/test-report.md`):
+
+- Done: M6 (README GIF), M8 (real position on macOS), M-W2 (itch.io page published). M5 (Python 3.9) is covered by CI, except the `doctor` run.
+- Partly: M2 (a real commit reaches the plant, seen in M8; the 2 second limit was not timed), M10 (side worked out correctly; the glance in a real prompt is prompt-goblin's open check T22g).
+- Open, for the owner: M1 (drag, sizes, Spaces on macOS), M3 and M9 (Linux X11 and Wayland), M4 (Windows with WSL), M7 (compare the preview with the demo), M-W1 (toy in Firefox, Safari and on a phone).
 
 ## Rules
 
