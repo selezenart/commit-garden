@@ -12,8 +12,20 @@ Skip a day and it starts to wilt; commit again and it recovers.
 The window is frameless and transparent: only the pot, the plant and (when it is very
 wilted) the fallen petals are drawn. It counts commits from two sources:
 
-1. the shared event log written by prompt-goblin (instant), and
+1. the shared event log written by [prompt-goblin](https://github.com/selezenart/prompt-goblin) (instant), and
 2. an optional git scan of the repos you list in the config (every 10 minutes).
+
+## Works together with prompt-goblin
+
+[prompt-goblin](https://github.com/selezenart/prompt-goblin) is a tiny goblin that lives in
+your shell prompt (zsh and bash). With both installed:
+
+- Commit in the terminal, and the goblin tells the plant: it grows right away.
+- When the plant grows or wilts, the goblin looks over at it, happy or worried.
+
+They talk through a small file on your own computer (see
+[Event contract (summary)](#event-contract-summary)); nothing goes online. Each one also works alone: without the
+goblin, commit-garden finds your commits with the git scan.
 
 ## Install
 
